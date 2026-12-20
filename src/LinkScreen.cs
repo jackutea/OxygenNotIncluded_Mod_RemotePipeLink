@@ -41,10 +41,11 @@ namespace InterdimensionalLink
         float refresh;
         static readonly Color ink = new Color32(53, 56, 73, 255);
         static readonly Color rose = new Color32(176, 68, 117, 255);
-        static readonly string[] media = { "气体", "液体", "固体" };
+        readonly string[] media = { L.Gas, L.Liquid, L.Solid, L.Power };
+        static readonly int[] displayOrder = { Lanes.Power, 0, 1, 2 };
 
         public override bool IsValidForTarget(GameObject go) => go && go.GetComponent<Connector>();
-        public override string GetTitle() => "异维连接器 · 联机";
+        public override string GetTitle() => L.Panel;
         public override int GetSideScreenSortOrder() => 50;
         public override void ClearTarget() { target = null; }
         public override void SetTarget(GameObject go)
@@ -84,6 +85,9 @@ namespace InterdimensionalLink
             var label = Box(parent, name, left, top, right, height).AddComponent<TextMeshProUGUI>();
             if (Localization.FontAsset != null) label.font = Localization.FontAsset;
             label.fontSize = size;
+            label.enableAutoSizing = true;
+            label.fontSizeMin = 10;
+            label.fontSizeMax = size;
             label.alignment = TextAlignmentOptions.MidlineLeft;
             label.color = ink;
             label.richText = false;
@@ -134,19 +138,19 @@ namespace InterdimensionalLink
             {
                 if (target && target.Link != null && !target.Link.OnSteam) GUIUtility.systemCopyBuffer = target.Link.Address;
             });
-            local.gameObject.AddComponent<ToolTip>().SetSimpleTooltip("点击复制本机地址和端口");
+            local.gameObject.AddComponent<ToolTip>().SetSimpleTooltip(L.Copy);
             status = Text(transform, "State", 29, 28, 15);
             status.color = rose;
             detail = Text(transform, "Peer", 56, 48, 13);
             browse = Box(transform, "Discover", 0, 0, 0, 348);
             Transform group = browse.transform;
-            lanTab = ButtonAt(group, "搜索局域网", 10, 106, 3, () => { page = 0; target.Link.Search(Connector.Now); Refresh(); });
-            steamTab = ButtonAt(group, "Steam 好友", 3, 106, 10, () => { page = 0; target.Link.Friends(); Refresh(); });
+            lanTab = ButtonAt(group, L.Scan, 10, 106, 3, () => { page = 0; target.Link.Search(Connector.Now); Refresh(); });
+            steamTab = ButtonAt(group, L.Friends, 3, 106, 10, () => { page = 0; target.Link.Friends(); Refresh(); });
             ((RectTransform)lanTab.transform).anchorMax = new Vector2(.5f, 1);
             ((RectTransform)steamTab.transform).anchorMin = new Vector2(.5f, 1);
             lanTools = Box(group, "LanTools", 0, 140, 0, 28);
             steamTools = Box(group, "SteamTools", 0, 140, 0, 28);
-            filter = ButtonAt(steamTools.transform, "全部好友", 10, 0, 10, () =>
+            filter = ButtonAt(steamTools.transform, L.All, 10, 0, 10, () =>
             {
                 page = 0;
                 var link = target.Link;
@@ -161,7 +165,7 @@ namespace InterdimensionalLink
             viewport.AddComponent<RectMask2D>();
             var text = Text(viewport.transform, "Input", 0, 28, 13, 0, 0);
             var placeholder = Text(viewport.transform, "Hint", 0, 28, 13, 0, 0);
-            placeholder.text = "IPv4 或 IP:端口";
+            placeholder.text = L.Address;
             placeholder.color = Color.gray;
             ip = field.AddComponent<KInputTextField>();
             ip.textViewport = (RectTransform)viewport.transform;
@@ -174,10 +178,10 @@ namespace InterdimensionalLink
             wrapper.activateOnSpawn = true;
             AccessTools.Field(typeof(KInputField), "inputField").SetValue(wrapper, ip);
             field.SetActive(true);
-            Pin(ButtonAt(lanTools.transform, "查找", 0, 0, 0, () =>
+            Pin(ButtonAt(lanTools.transform, L.Find, 0, 0, 0, () =>
             {
                 var ep = Lan.Parse(ip.text);
-                if (ep == null) { target.Link.Notice = "请输入有效的 IPv4 地址和端口"; return; }
+                if (ep == null) { target.Link.Notice = L.InvalidIp; return; }
                 page = 0;
                 target.Link.Search(Connector.Now, ep);
             }), 60, true);
@@ -186,7 +190,7 @@ namespace InterdimensionalLink
                 int k = i;
                 var row = Box(group, "Device", 0, 174 + i * 42, 0, 40);
                 rows[i] = Text(row.transform, "DeviceName", 0, 40, 12, 10, 72);
-                var action = ButtonAt(row.transform, "连接", 0, 6, 0, () =>
+                var action = ButtonAt(row.transform, L.Connect, 0, 6, 0, () =>
                 {
                     var d = shown[k];
                     if (d == null || !target.Link.Found.Contains(d)) return;
@@ -197,21 +201,22 @@ namespace InterdimensionalLink
                 Pin(action, 58, true);
                 actions[i] = action.GetComponentInChildren<TextMeshProUGUI>();
             }
-            previous = ButtonAt(group, "上一页", 0, 306, 0, () => { if (page > 0) page--; });
-            next = ButtonAt(group, "下一页", 0, 306, 0, () => page++);
+            previous = ButtonAt(group, L.Prev, 0, 306, 0, () => { if (page > 0) page--; });
+            next = ButtonAt(group, L.Next, 0, 306, 0, () => page++);
             Pin(previous, 65, false);
             Pin(next, 65, true);
             pages = Text(group, "Page", 306, 28, 13, 77, 77);
             pages.alignment = TextAlignmentOptions.Center;
-            accept = ButtonAt(transform, "接受连接", 10, 251, 10, () =>
+            accept = ButtonAt(transform, L.Accept, 10, 251, 10, () =>
             {
                 // A different invitation may have arrived since the panel last refreshed.
                 if (displayedRequest != null && target.Link.Incoming == displayedRequest)
                     target.Link.Accept(Connector.Now);
                 Refresh();
             }, true);
-            stop = ButtonAt(transform, "断开", 10, 292, 10, () => { target.Link.Disconnect(); Refresh(); });
+            stop = ButtonAt(transform, L.Stop, 10, 292, 10, () => { target.Link.Disconnect(); Refresh(); });
             info = Text(transform, "Channels", 107, 140, 14);
+            info.textWrappingMode = TextWrappingModes.Normal;
         }
 
         TextMeshProUGUI info;
@@ -227,7 +232,7 @@ namespace InterdimensionalLink
             Device other = link.Partner ?? link.Incoming ?? link.Dialing;
             bool steam = link.OnSteam;
             local.raycastTarget = !steam;
-            local.text = (steam ? link.SteamStatus : "本机  " + link.Address) + "  ·  " + link.Id.ToString("N").Substring(0, 6);
+            local.text = "#" + link.Short + "   " + (steam ? link.SteamStatus : link.Address);
             status.text = link.Error ?? (link.Partner != null ? target.Ports.Problem : null) ?? link.Notice;
             browse.SetActive(other == null);
             displayedRequest = link.Incoming;
@@ -236,17 +241,17 @@ namespace InterdimensionalLink
             info.gameObject.SetActive(other != null);
             if (other != null)
             {
-                detail.text = (steam ? "Steam" : "局域网") + " · " + other.Short + " · " + other.Label + "\n" +
+                detail.text = (steam ? "Steam" : L.Lan) + " #" + other.Short + "  " + other.Label + "\n" +
                     (steam && link.Partner == null ? "Steam ID  " + other.Account : link.Route(other));
-                stop.GetComponentInChildren<TextMeshProUGUI>().text = link.Incoming != null ? "拒绝" : link.Partner != null ? "断开连接" : "取消申请";
-                info.text = link.Incoming != null ? "请核对" + (steam ? "好友账号" : "对方地址") + "，仅接受可信玩家。\n接受后将双向传输物资。\n轨道物品包含对方的存档数据。" : "请对方在建筑面板中接受连接。";
+                stop.GetComponentInChildren<TextMeshProUGUI>().text = link.Incoming != null ? L.Reject : link.Partner != null ? L.Stop : L.Cancel;
+                info.text = link.Incoming != null ? L.Trust : L.Wait;
                 if (link.Partner == null)
-                    info.text += "\n\n申请剩余 " + Math.Max(0, (int)Math.Ceiling(other.Until - Connector.Now)) + " 秒";
+                    info.text += "\n\n" + string.Format(L.Remaining, Math.Max(0, (int)Math.Ceiling(other.Until - Connector.Now)));
                 if (link.Pipes != null)
                 {
-                    info.text = "管线       发送状态 / 本地出口\n";
-                    for (int i = 0; i < 3; i++)
-                        info.text += "\n" + media[i] + "       " + link.Pipes[i].Sending + " / " + target.Ports.OutputState(i);
+                    info.text = L.Channels + "\n";
+                    foreach (int i in displayOrder)
+                        info.text += "\n" + media[i] + "    " + target.Ports.InputState(i, link.Pipes[i].Sending) + " / " + target.Ports.OutputState(i);
                 }
                 return;
             }
@@ -256,14 +261,14 @@ namespace InterdimensionalLink
             lanTab.GetComponent<Image>().color = steam ? inactive : rose;
             steamTab.GetComponent<Image>().color = steam ? rose : inactive;
             var friend = link.SelectedFriend;
-            filter.GetComponentInChildren<TextMeshProUGUI>().text = friend != null ? "返回好友列表" :
-                link.AllFriends ? "仅显示正在玩《缺氧》的好友" : "显示全部好友";
+            filter.GetComponentInChildren<TextMeshProUGUI>().text = friend != null ? L.Back :
+                link.AllFriends ? L.OnlyGame : L.ShowAll;
             if (link.Book.Busy)
-                detail.text = "有待签收货物，请重连原设备\n" + (link.Book.OwnerAccount == 0 ? "局域网" : "Steam 原好友") +
-                    " · " + link.Book.Owner.ToString("N").Substring(0, 6);
-            else if (!steam) detail.text = "左进右出，从上到下为气、液、固。\n跨路由可输入对方地址查找。";
+                detail.text = L.Resume + "\n" + (link.Book.OwnerAccount == 0 ? L.Lan : "Steam") +
+                    " #" + link.Book.Owner.ToString("N").Substring(0, 6);
+            else if (!steam) detail.text = L.LanHelp;
             else if (friend != null) detail.text = friend.Label + "\n" + link.Route(friend);
-            else detail.text = "好友需安装同版模组并建好连接器。\n点“查找”查看对方空闲的建筑。";
+            else detail.text = L.SteamHelp;
             int count = Math.Max(1, (link.Found.Count + 2) / 3);
             page = Math.Min(count - 1, page);
             for (int i = 0; i < 3; i++)
@@ -273,9 +278,9 @@ namespace InterdimensionalLink
                 rows[i].transform.parent.gameObject.SetActive(d != null);
                 if (d == null) continue;
                 bool isFriend = d.Id == Guid.Empty;
-                actions[i].text = isFriend ? "查找" : "连接";
+                actions[i].text = isFriend ? L.Find : L.Connect;
                 rows[i].text = isFriend ? d.Label + "\n" + d.Account :
-                    d.Short + " · " + d.Label + "\n" + link.Route(d);
+                    "#" + d.Short + "  " + d.Label + "\n" + link.Route(d);
             }
             previous.SetActive(page > 0);
             next.SetActive(page < count - 1);

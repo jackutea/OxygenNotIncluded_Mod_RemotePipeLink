@@ -35,7 +35,7 @@ namespace InterdimensionalLink
         Callback<SteamNetConnectionStatusChangedCallback_t> callback;
         ulong self;
         double now, nextCheck, retryRelay;
-        public string Status { get; private set; } = "Steam 初始化中";
+        public string Status { get; private set; } = L.SteamInit;
         public string Error { get; private set; }
         public SteamTransport(int listen = Port, int target = Port)
         {
@@ -62,14 +62,14 @@ namespace InterdimensionalLink
             foreach (char c in SteamFriends.GetFriendPersonaName(new CSteamID(id)) ?? "")
                 if (!char.IsControl(c) && c != '<' && c != '>' && !char.IsSurrogate(c) &&
                     char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.Format && name.Length < 32) name.Append(c);
-            return name.Length == 0 ? "Steam 好友" : name.ToString();
+            return name.Length == 0 ? L.Friends : name.ToString();
         }
 
         public string Route(ulong id)
         {
-            if (!links.TryGetValue(id, out var link)) return "Steam · 未连接";
-            if (!link.Connected) return "Steam · 正在连接";
-            return link.Relayed ? "Steam · SDR 中继" : "Steam · P2P";
+            if (!links.TryGetValue(id, out var link)) return L.SteamIdle;
+            if (!link.Connected) return L.SteamConnecting;
+            return link.Relayed ? L.Relay : "Steam P2P";
         }
 
         public void ListFriends(List<Device> results, bool all)
@@ -79,7 +79,7 @@ namespace InterdimensionalLink
             {
                 var app = SteamUtils.GetAppID();
                 int count = SteamFriends.GetFriendCount(Friends);
-                if (count < 0) { Error = "好友列表暂不可用"; return; }
+                if (count < 0) { Error = L.NoFriends; return; }
                 for (int i = 0; i < count; i++)
                 {
                     var user = SteamFriends.GetFriendByIndex(i, Friends);
@@ -98,7 +98,7 @@ namespace InterdimensionalLink
             if (!SteamAPI.IsSteamRunning() || !SteamUser.BLoggedOn())
             {
                 if (listener != HSteamListenSocket.Invalid) Dispose();
-                Error = Status = "Steam 离线，请登录客户端";
+                Error = Status = L.SignIn;
                 return;
             }
             ulong current = SteamUser.GetSteamID().m_SteamID;
@@ -114,14 +114,14 @@ namespace InterdimensionalLink
                 {
                     Dispose();
                     nextCheck = now + 15;
-                    Error = Status = "Steam P2P 监听失败";
+                    Error = Status = L.SteamError;
                     return;
                 }
             }
             Error = null;
             var relay = SteamNetworkingUtils.GetRelayNetworkStatus(out _);
             bool ready = relay == Availability.k_ESteamNetworkingAvailability_Current;
-            Status = ready ? "Steam 在线 · SDR 就绪" : (int)relay < 0 ? "Steam 在线 · SDR 暂不可用" : "Steam 在线 · SDR 初始化中";
+            Status = ready ? L.SdrReady : (int)relay < 0 ? L.SdrDown : L.SdrInit;
             if (!ready && now >= retryRelay)
             {
                 SteamNetworkingUtils.InitRelayNetworkAccess();
@@ -250,7 +250,7 @@ namespace InterdimensionalLink
         void Unavailable(Exception e)
         {
             if (Error == null) Debug.LogWarning("[InterdimensionalLink] Steam: " + e.Message);
-            Error = Status = "Steam 暂不可用，可使用局域网";
+            Error = Status = L.UseLan;
             nextCheck = now + 15;
             Dispose();
         }

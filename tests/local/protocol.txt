@@ -1,4 +1,3 @@
-PASS  D:\SteamLibrary\steamapps\common\OxygenNotIncluded\InterdimensionalLink\package  place  3 x 4  white lines  coverage 30.1%
 OK manual address
 OK bad addresses
 OK loss, reorder, duplicate, lost receipt
@@ -9,13 +8,42 @@ OK stale permission after pause does not withdraw
 OK output blocked while packet in flight
 OK no second withdrawal while waiting
 OK in-flight packet commits exactly once after unblocking
-OK v1 LAN save with unacknowledged cargo and receipt history
+OK v1 save with unacknowledged cargo and receipt history
+OK v2 save with unacknowledged cargo and receipt history
+OK unwired receiver draws zero
+OK power grant is time limited
+OK unplug revokes even reordered permission
+OK zero supply creates no parcel
+OK only one power tick can be outstanding
+OK unplug in flight retains paid energy
+OK only actual partial supply arrives
+OK pending power retains destination
+OK lost power receipt survives reload without duplicate
+OK reverse power is independent
+OK reverse power acknowledged
+OK unwired receiver draws zero
+OK power grant is time limited
+OK unplug revokes even reordered permission
+OK zero supply creates no parcel
+OK only one power tick can be outstanding
+OK unplug in flight retains paid energy
+OK only actual partial supply arrives
+OK pending power retains destination
+OK lost power receipt survives reload without duplicate
+OK reverse power is independent
+OK reverse power acknowledged
+OK invalid power packets rejected
+OK Klei locale suffix
+OK English fallback
 OK Steam offline visible
 OK Steam offline does not break UDP
 OK listing sends no invitations or probes
 OK Steam account discovery of two buildings, no LAN name
 OK request for selected building only
 OK Steam paired
+OK Steam unwired output refuses power
+OK Steam grants power after wiring
+OK Steam power signed for once
 OK LAN does not list busy Steam building
 OK concurrent LAN and Steam pairs share the game
 OK LAN disconnect leaves Steam session active
@@ -31,13 +59,19 @@ OK real UDP discovery, two connectors on one device
 OK rejection clears both invitations
 OK requires acceptance
 OK pair by connector ID
+OK UDP reverse power permission
+OK UDP power delivered and signed for
 OK blocked gas stays in pipe
 OK independent lanes and reverse flow
 OK unblock and acknowledge
 OK heartbeat timeout
+OK retry preserves one invitation and deadline
+OK late retry cannot reopen a declined invitation
+OK new invitation replaces old notification
+OK invitation expires even without simulation
 OK ignore reply with wrong search nonce
 OK match outstanding discovery
 OK UDP service binding
-LAN candidate 192.168.0.110:45741
+LAN candidate [local address]
 OK directed LAN broadcast and unicast reply
-40 checks passed
+75 checks passed

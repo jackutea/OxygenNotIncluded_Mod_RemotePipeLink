@@ -10,6 +10,7 @@ foreach ($required in 'mod.yaml','mod_info.yaml','InterdimensionalLink.dll') {
     if (!(Test-Path -LiteralPath "$package/$required" -PathType Leaf)) { throw "缺少 $required" }
 }
 if ($files.Extension -contains '.zip') { throw '请先移除 package 内的嵌套 ZIP' }
+& "$PSScriptRoot/tests/Version.ps1" -Mod $package
 
 $temp = "$file.$([Guid]::NewGuid().ToString('N')).tmp"
 try {

@@ -1,10 +1,11 @@
 using System;
-using System.Collections.Generic;
 using System.Runtime.Serialization;
 using HarmonyLib;
 using KSerialization;
 using TUNING;
 using UnityEngine;
+
+[assembly: System.Reflection.AssemblyVersion("0.2.0.0")]
 
 namespace InterdimensionalLink
 {
@@ -13,7 +14,7 @@ namespace InterdimensionalLink
         public override void OnLoad(Harmony harmony)
         {
             base.OnLoad(harmony);
-            Debug.Log("[InterdimensionalLink] Loaded 1.1.0");
+            Debug.Log("[InterdimensionalLink] Loaded " + typeof(LinkMod).Assembly.GetName().Version);
         }
     }
 
@@ -22,10 +23,12 @@ namespace InterdimensionalLink
     {
         static void Prefix()
         {
+            string code = Localization.GetLocale()?.Code;
+            L.SetLanguage(string.IsNullOrEmpty(code) ? Localization.GetCurrentLanguageCode() : code);
             const string k = "STRINGS.BUILDINGS.PREFABS.INTERDIMENSIONALLINK.";
-            Strings.Add(k + "NAME", "异维连接器");
-            Strings.Add(k + "DESC", "隔壁殖民地终于愿意把扳手还回来了。");
-            Strings.Add(k + "EFFECT", "通过局域网或 Steam 好友与另一座异维连接器配对，双向传输气体、液体和轨道货物。\n\n左侧输入，右侧输出。对方出口堵塞时，对应管线停止发送。");
+            Strings.Add(k + "NAME", L.Name);
+            Strings.Add(k + "DESC", L.Description);
+            Strings.Add(k + "EFFECT", L.Effect);
             BUILDINGS.PLANSUBCATEGORYSORTING[LinkConfig.ID] = "storage";
             ModUtil.AddBuildingToPlanScreen("Base", LinkConfig.ID, "storage", "GasReservoir");
         }
@@ -45,10 +48,24 @@ namespace InterdimensionalLink
             GeneratedBuildings.RegisterWithOverlay(OverlayScreen.GasVentIDs, ID);
             GeneratedBuildings.RegisterWithOverlay(OverlayScreen.LiquidVentIDs, ID);
             GeneratedBuildings.RegisterWithOverlay(OverlayScreen.SolidConveyorIDs, ID);
+            GeneratedBuildings.RegisterWithOverlay(OverlayScreen.WireIDs, ID);
+            def.RequiresPowerInput = def.RequiresPowerOutput = true;
+            def.AddLogicPowerPort = false;
+            def.PowerInputOffset = new CellOffset(-1, 3);
+            def.PowerOutputOffset = new CellOffset(1, 3);
+            def.EnergyConsumptionWhenActive = def.GeneratorWattageRating = Lanes.Watts;
+            def.GeneratorBaseCapacity = Lanes.MaxJoules;
             def.Overheatable = false;
             def.Floodable = false;
             def.DefaultAnimState = "idle";
             return def;
+        }
+
+        public override void ConfigureBuildingTemplate(GameObject go, Tag prefabTag)
+        {
+            go.AddOrGet<Klei.AI.Modifiers>();
+            go.AddOrGet<LinkPowerInput>();
+            go.AddOrGet<LinkPowerOutput>();
         }
 
         static void Ports(GameObject go)
@@ -64,6 +81,8 @@ namespace InterdimensionalLink
         public override void DoPostConfigureUnderConstruction(GameObject go) => Ports(go);
         public override void DoPostConfigureComplete(GameObject go)
         {
+            // The power ports are optional. BuildingLoader adds this for every power input.
+            UnityEngine.Object.DestroyImmediate(go.GetComponent<RequireInputs>());
             Ports(go);
             go.AddOrGet<Notifier>();
             go.AddOrGet<Connector>();
@@ -77,7 +96,6 @@ namespace InterdimensionalLink
         [Serialize] byte[] journal;
         static Hub hub;
         static int pumped = -1;
-        readonly List<FlowUtilityNetwork.NetworkItem> ends = new List<FlowUtilityNetwork.NetworkItem>();
         internal Peer Link { get; private set; }
         internal PortAdapter Ports { get; private set; }
         Operational operational;
@@ -85,9 +103,11 @@ namespace InterdimensionalLink
         KBatchedAnimController anim;
         Notifier notifier;
         Notification request;
+        Device notified;
         bool locked;
         string state;
         internal static double Now => Time.realtimeSinceStartup;
+        internal bool Active => operational.IsOperational && !dismantle.IsMarkedForDeconstruction();
 
         protected override void OnSpawn()
         {
@@ -101,21 +121,8 @@ namespace InterdimensionalLink
             anim = GetComponent<KBatchedAnimController>();
             notifier = GetComponent<Notifier>();
             Ports = new PortAdapter(gameObject);
-            for (int i = 0; i < 3; i++)
-            {
-                AddPort(LinkConfig.Types[i], Endpoint.Sink, Ports.Input[i]);
-                AddPort(LinkConfig.Types[i], Endpoint.Source, Ports.Output[i]);
-            }
             Link = new Peer(hub, Guid.Parse(identity), Environment.MachineName, Ports, Journal.Restore(journal));
             LockCargo();
-        }
-
-        void AddPort(ConduitType type, Endpoint direction, int cell)
-        {
-            var item = new FlowUtilityNetwork.NetworkItem(type, direction, cell, gameObject);
-            ends.Add(item);
-            if (type == ConduitType.Solid) Game.Instance.solidConduitSystem.AddToNetworks(cell, item, true);
-            else Conduit.GetNetworkManager(type).AddToNetworks(cell, item, true);
         }
 
         [OnSerializing]
@@ -126,21 +133,32 @@ namespace InterdimensionalLink
 
         protected override void OnCleanUp()
         {
+            ShowRequest(null);
             if (Link != null && hub != null)
             {
                 hub.Remove(Link);
                 if (hub.Count == 0) { hub.Dispose(); hub = null; }
                 Link = null;
             }
-            if (Game.Instance != null)
-            {
-                foreach (var e in ends)
-                    if (e.ConduitType == ConduitType.Solid)
-                        Game.Instance.solidConduitSystem.RemoveFromNetworks(e.Cell, e, true);
-                    else Conduit.GetNetworkManager(e.ConduitType).RemoveFromNetworks(e.Cell, e, true);
-            }
-            ends.Clear();
+            if (Game.Instance != null) Ports?.Detach();
             base.OnCleanUp();
+        }
+
+        void ShowRequest(Device incoming)
+        {
+            if (incoming == notified) return;
+            if (request != null && notifier) notifier.Remove(request);
+            request = null;
+            notified = null;
+            if (incoming == null || !notifier || !NotificationManager.Instance || !NotificationScreen.Instance) return;
+            // ONI groups entries by title. Identify the target, and let the native
+            // click handler switch worlds, move the camera and select the building.
+            string title = L.Request + " #" + Link.Short + "  " + incoming.Label;
+            request = new Notification(title, NotificationType.Neutral, (list, data) => L.RequestTip,
+                expires: false, delay: 0f, click_focus: transform, volume_attenuation: false);
+            notifier.Add(request);
+            if (request.Notifier != null) notified = incoming;
+            else request = null;
         }
 
         void LockCargo()
@@ -157,15 +175,7 @@ namespace InterdimensionalLink
             double now = Now;
             if (pumped != Time.frameCount) { pumped = Time.frameCount; hub.Pump(now); }
             LockCargo();
-            if (Link.Incoming != null && request == null)
-            {
-                request = new Notification("异维连接请求 · " + Link.Incoming.Label, NotificationType.Neutral,
-                    (list, data) => "点击查看请求。请核对来源，仅接受可信玩家。", expires: false,
-                    custom_click_callback: data => SelectTool.Instance.Select(GetComponent<KSelectable>()),
-                    click_focus: transform);
-                notifier.Add(request);
-            }
-            if (Link.Incoming == null && request != null) { notifier.Remove(request); request = null; }
+            ShowRequest(Link.Incoming);
             string next = Link.Partner == null ? "idle" : "connected";
             if (Link.Pipes != null)
                 foreach (var channel in Link.Pipes)
@@ -175,8 +185,9 @@ namespace InterdimensionalLink
 
         public void Sim33ms(float dt)
         {
+            Ports?.RefreshEndpoints();
             if (Link?.Pipes == null) return;
-            bool active = operational.IsOperational && !dismantle.IsMarkedForDeconstruction();
+            bool active = Active;
             double now = Now;
             foreach (var channel in Link.Pipes) channel.Simulate(now, active);
             LockCargo();

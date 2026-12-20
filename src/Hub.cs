@@ -32,7 +32,7 @@ namespace InterdimensionalLink
 
     internal sealed class Hub : IDisposable
     {
-        const uint Magic = 0x0149444c;
+        const uint Magic = 0x0249444c; // Four lanes. Older peers cannot resume a power parcel.
         const int Header = 78;
         internal const int MaxMessage = Header + 5 + Channel.Limit;
         readonly int compatibility;
@@ -102,7 +102,7 @@ namespace InterdimensionalLink
                 Guid to = new Guid(r.ReadBytes(16)), token = new Guid(r.ReadBytes(16));
                 int lane = r.ReadByte(), seq = r.ReadInt32();
                 Guid id = new Guid(r.ReadBytes(16));
-                if (from.Id == Guid.Empty || token == Guid.Empty || peers.ContainsKey(from.Id) || lane >= 3 || op > Op.Blocked) return;
+                if (from.Id == Guid.Empty || token == Guid.Empty || peers.ContainsKey(from.Id) || lane >= Lanes.Count || op > Op.Blocked) return;
                 if (op != Op.Cargo && size > Header + 200) return;
                 if (op == Op.Search && to == Guid.Empty)
                 {
@@ -125,21 +125,22 @@ namespace InterdimensionalLink
         readonly IPorts ports;
         readonly byte[] label;
         public readonly Guid Id;
+        public string Short => Id.ToString("N").Substring(0, 6);
         public readonly Journal Book;
         public readonly List<Device> Found = new List<Device>();
         public Device Partner { get; private set; }
         public Device Incoming { get; private set; }
         public Device Dialing { get; private set; }
         public Channel[] Pipes { get; private set; }
-        public string Notice = "搜索同版本的连接器";
+        public string Notice = L.SearchHint;
         public string Address => hub.Address;
         public string Error => OnSteam ? hub.Steam?.Error : hub.Error;
         public bool OnSteam { get; private set; }
         public bool AllFriends { get; private set; }
-        public string SteamStatus => hub.Steam?.Status ?? "Steam 不可用";
+        public string SteamStatus => hub.Steam?.Status ?? L.Offline;
         public string Route(Device d) => d.Steam ? hub.Steam.Route(d.Account) : d.Address.ToString();
         public Device SelectedFriend { get; private set; }
-        Guid search, invite, session, accepted;
+        Guid search, invite, session, accepted, closedInvite;
         Device destination;
         double lastSeen, pulse, nextInvite, nextSearch, stopSearch, nextAdvert;
         bool Idle => Partner == null && Dialing == null && Incoming == null;
@@ -168,8 +169,8 @@ namespace InterdimensionalLink
             Found.Clear();
             hub.Steam?.ListFriends(Found, all);
             if (Book.Busy) Found.RemoveAll(f => f.Account != Book.OwnerAccount);
-            Notice = all ? "全部好友 · " + Found.Count : "正在玩《缺氧》 · " + Found.Count;
-            if (Book.Busy) Notice = Book.OwnerAccount == 0 ? "请切换至局域网重连" : "等待原好友签收";
+            Notice = (all ? L.All : L.InGame) + " (" + Found.Count + ")";
+            if (Book.Busy) Notice = Book.OwnerAccount == 0 ? L.ResumeLan : L.ResumeSteam;
         }
 
         public void Search(double now, IPEndPoint ip = null) => BeginSearch(now, new Device { Address = ip });
@@ -191,7 +192,7 @@ namespace InterdimensionalLink
             stopSearch = now + (OnSteam ? 18 : 3);
             nextSearch = now + 1;
             hub.Send(this, to, Op.Search, search);
-            Notice = OnSteam ? "正在查找好友的连接器…" : "搜索中…";
+            Notice = L.Searching;
         }
 
         public void Connect(Device to, double now)
@@ -202,7 +203,7 @@ namespace InterdimensionalLink
             invite = Guid.NewGuid();
             search = Guid.Empty;
             nextInvite = now;
-            Notice = "等待对方接受";
+            Notice = L.Sent;
         }
 
         public void Accept(double now)
@@ -213,8 +214,9 @@ namespace InterdimensionalLink
             hub.Send(this, Partner, Op.Accept, accepted, id: session);
         }
 
-        public void Disconnect(string reason = "已断开")
+        public void Disconnect(string reason = null)
         {
+            if (Incoming != null || accepted != Guid.Empty) closedInvite = invite;
             if (Partner != null) hub.Send(this, Partner, Op.Bye, session);
             if (Incoming != null) hub.Send(this, Incoming, Op.Reject, invite);
             if (Dialing != null) hub.Send(this, Dialing, Op.Reject, invite);
@@ -222,7 +224,7 @@ namespace InterdimensionalLink
             Pipes = null;
             search = session = invite = accepted = Guid.Empty;
             Found.Clear();
-            Notice = reason;
+            Notice = reason ?? L.Disconnected;
         }
 
         void Start(Device other, Guid token, double now)
@@ -232,15 +234,15 @@ namespace InterdimensionalLink
             search = Guid.Empty;
             session = token;
             lastSeen = pulse = now;
-            Pipes = new Channel[3];
-            for (int i = 0; i < 3; i++)
+            Pipes = new Channel[Lanes.Count];
+            for (int i = 0; i < Pipes.Length; i++)
             {
                 int lane = i;
                 Pipes[i] = new Channel(i, Book, other.Id, ports, (op, seq, id, data) =>
                     hub.Send(this, Partner, op, session, lane, seq, id, data), other.Account);
             }
             Found.Clear();
-            Notice = "已连接";
+            Notice = L.Connected;
         }
 
         string Name(Device d, byte[] body)
@@ -249,7 +251,7 @@ namespace InterdimensionalLink
             var s = new StringBuilder();
             foreach (char c in Encoding.UTF8.GetString(body))
                 if (s.Length < 22 && (char.IsLetterOrDigit(c) || c == '-' || c == '_')) s.Append(c);
-            return s.Length == 0 ? "设备" : s.ToString();
+            return s.Length == 0 ? L.Device : s.ToString();
         }
 
         internal void Handle(Device from, Op op, Guid token, int lane, int seq, Guid id, byte[] body, double now)
@@ -269,7 +271,7 @@ namespace InterdimensionalLink
                 if (op == Op.Invite && token == accepted) { hub.Send(this, Partner, Op.Accept, token, id: session); return; }
                 if (session != token) return;
                 lastSeen = now;
-                if (op == Op.Bye) { Disconnect("对方已断开"); return; }
+                if (op == Op.Bye) { Disconnect(L.PeerLeft); return; }
                 if (op >= Op.Offer) Pipes[lane].Receive(op, seq, id, body, now);
                 return;
             }
@@ -281,13 +283,13 @@ namespace InterdimensionalLink
                     from.Label = Name(from, body);
                     Found.Add(from);
                 }
-                Notice = "发现 " + Found.Count + " 座连接器";
+                Notice = L.Found + " (" + Found.Count + ")";
                 if (OnSteam) stopSearch = Math.Min(stopSearch, now + 2);
             }
             if (op == Op.Invite)
             {
                 if (Incoming != null && Incoming.Matches(from) && token == invite) return;
-                if (!Idle || !Allowed(from))
+                if (token == closedInvite || !Idle || !Allowed(from))
                 {
                     hub.Send(this, from, Op.Reject, token);
                     return;
@@ -299,38 +301,38 @@ namespace InterdimensionalLink
                 Incoming.Until = now + 30;
                 invite = token;
                 search = Guid.Empty;
-                Notice = "收到连接申请";
+                Notice = L.Incoming;
             }
             if (invite != token) return;
             var pending = Dialing ?? Incoming;
             if (pending == null || !pending.Matches(from)) return;
             if (op == Op.Accept && Dialing != null && id != Guid.Empty) Start(Dialing, id, now);
-            else if (op == Op.Reject) Disconnect("连接已取消或被拒绝");
+            else if (op == Op.Reject) Disconnect(L.Cancelled);
         }
 
         internal void Tick(double now)
         {
             if (Partner != null)
             {
-                if (now - lastSeen > (OnSteam ? 20 : 10)) { Disconnect("连接超时，请重连"); return; }
+                if (now - lastSeen > (OnSteam ? 20 : 10)) { Disconnect(L.Timeout); return; }
                 if (now >= pulse) { hub.Send(this, Partner, Op.Pulse, session); pulse = now + 1; }
             }
             else if (Dialing != null)
             {
-                if (now >= Dialing.Until) { Disconnect("申请超时"); return; }
+                if (now >= Dialing.Until) { Disconnect(L.Expired); return; }
                 if (now >= nextInvite)
                 {
                     nextInvite = now + (OnSteam ? 5 : 1);
                     hub.Send(this, Dialing, Op.Invite, invite, body: OnSteam ? null : label);
                 }
             }
-            else if (Incoming != null && now >= Incoming.Until) Disconnect("申请已过期");
+            else if (Incoming != null && now >= Incoming.Until) Disconnect(L.Expired);
             else if (search != Guid.Empty && now >= nextSearch)
             {
                 if (now >= stopSearch)
                 {
                     search = Guid.Empty;
-                    if (Found.Count == 0) Notice = OnSteam ? "未找到，请核对模组及空闲建筑" : "未发现空闲设备，请检查版本和网络";
+                    if (Found.Count == 0) Notice = L.NotFound;
                 }
                 else { nextSearch = now + 1; hub.Send(this, destination, Op.Search, search); }
             }

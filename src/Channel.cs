@@ -4,6 +4,17 @@ using System.Collections.Generic;
 
 namespace InterdimensionalLink
 {
+    internal static class Lanes
+    {
+        public const int Power = 3, Count = 4;
+        public const string Electricity = "J";
+        public const float Watts = 1000f, MaxJoules = Watts * .2f;
+
+        public static bool ValidPower(byte[] data) =>
+            data != null && data.Length == sizeof(float) &&
+            BitConverter.ToSingle(data, 0) > 0 && BitConverter.ToSingle(data, 0) <= MaxJoules;
+    }
+
     // Network callbacks only stage messages. Ports are touched exclusively by the simulation.
     internal interface IPorts
     {
@@ -24,18 +35,18 @@ namespace InterdimensionalLink
 
     internal sealed class Journal
     {
-        public readonly Parcel[] Pending = new Parcel[3];
+        public readonly Parcel[] Pending = new Parcel[Lanes.Count];
         public readonly Dictionary<System.Tuple<Guid, ulong>, Guid[]> Last = new Dictionary<System.Tuple<Guid, ulong>, Guid[]>();
         public Guid Owner;
         public ulong OwnerAccount; // 0 identifies the original LAN transport.
-        public bool Busy => Pending[0] != null || Pending[1] != null || Pending[2] != null;
+        public bool Busy => Array.Exists(Pending, p => p != null);
 
         public byte[] Save()
         {
             using (var stream = new MemoryStream())
             using (var w = new BinaryWriter(stream))
             {
-                w.Write((byte)2);
+                w.Write((byte)3);
                 w.Write(OwnerAccount);
                 w.Write(Owner.ToByteArray());
                 foreach (var x in Pending)
@@ -65,10 +76,11 @@ namespace InterdimensionalLink
             using (var r = new BinaryReader(new MemoryStream(data)))
             {
                 byte version = r.ReadByte();
-                if (version != 1 && version != 2) throw new InvalidDataException("Unknown cargo journal");
-                if (version == 2) j.OwnerAccount = r.ReadUInt64();
+                if (version < 1 || version > 3) throw new InvalidDataException("Unknown cargo journal");
+                int lanes = version < 3 ? 3 : Lanes.Count;
+                if (version >= 2) j.OwnerAccount = r.ReadUInt64();
                 j.Owner = new Guid(r.ReadBytes(16));
-                for (int i = 0; i < 3; i++)
+                for (int i = 0; i < lanes; i++)
                 {
                     if (!r.ReadBoolean()) continue;
                     Guid id = new Guid(r.ReadBytes(16));
@@ -81,9 +93,9 @@ namespace InterdimensionalLink
                 int count = r.ReadInt32();
                 for (int i = 0; i < count; i++)
                 {
-                    var key = Tuple.Create(new Guid(r.ReadBytes(16)), version == 2 ? r.ReadUInt64() : 0UL);
-                    Guid[] ids = j.Last[key] = new Guid[3];
-                    for (int k = 0; k < 3; k++) ids[k] = new Guid(r.ReadBytes(16));
+                    var key = Tuple.Create(new Guid(r.ReadBytes(16)), version >= 2 ? r.ReadUInt64() : 0UL);
+                    Guid[] ids = j.Last[key] = new Guid[Lanes.Count];
+                    for (int k = 0; k < lanes; k++) ids[k] = new Guid(r.ReadBytes(16));
                 }
                 return j;
             }
@@ -95,6 +107,7 @@ namespace InterdimensionalLink
     internal sealed class Channel
     {
         internal const int Chunk = 1000, Limit = 128000;
+        const double PowerGrantSeconds = .5;
         readonly int lane;
         readonly Journal book;
         readonly Guid peer;
@@ -104,13 +117,13 @@ namespace InterdimensionalLink
         readonly IPorts ports;
         readonly System.Action<Op, int, Guid, byte[]> send;
         readonly Guid[] delivered;
-        int tx, rx;
+        int tx, rx, sentDecision, lastDecision;
         Parcel outgoing, incoming;
-        bool granted, reserved, waitingReceipt;
+        bool granted, reserved, waitingReceipt, powerOffered;
         int fragments, received;
         bool[] seen;
         double retry, answer, grantTime;
-        public string Sending = "待机", Receiving = "待机";
+        public string Sending = L.Standby, Receiving = L.Standby;
         public double LastFlow { get; private set; } = -10;
 
         public Channel(int index, Journal state, Guid remote, IPorts io, System.Action<Op, int, Guid, byte[]> emit, ulong steamAccount = 0)
@@ -123,7 +136,34 @@ namespace InterdimensionalLink
             account = steamAccount;
             var key = Tuple.Create(remote, account);
             if (!book.Last.TryGetValue(key, out delivered))
-                book.Last.Add(key, delivered = new Guid[3]);
+                book.Last.Add(key, delivered = new Guid[Lanes.Count]);
+        }
+
+        // A power offer only asks for permission. The circuit simulation commits
+        // the actual joules it supplied, including partial ticks during brownouts.
+        internal bool CanDrawPower(double now) => lane == Lanes.Power && granted &&
+            outgoing != null && outgoing.Data == null && now - grantTime <= PowerGrantSeconds;
+
+        internal void CommitPower(float joules)
+        {
+            if (lane != Lanes.Power || !granted || outgoing == null || outgoing.Data != null || !(joules > 0)) return;
+            Commit(BitConverter.GetBytes(Math.Min(joules, Lanes.MaxJoules)));
+            retry = 0;
+        }
+
+        void Commit(byte[] data)
+        {
+            outgoing.Data = data;
+            book.Owner = peer;
+            book.OwnerAccount = account;
+            book.Pending[lane] = outgoing;
+        }
+
+        void Respond(Op op)
+        {
+            // A delayed UDP Ready must not reopen a grant revoked after unplugging.
+            powerOffered = lane == Lanes.Power && op == Op.Ready;
+            send(op, rx, incoming.Id, lane == Lanes.Power ? BitConverter.GetBytes(++sentDecision) : null);
         }
 
         public void Receive(Op op, int seq, Guid id, byte[] body, double now)
@@ -132,6 +172,13 @@ namespace InterdimensionalLink
             if (op == Op.Ready || op == Op.Receipt || op == Op.Blocked)
             {
                 if (outgoing == null || tx != seq || outgoing.Id != id) return;
+                if (lane == Lanes.Power && op != Op.Receipt)
+                {
+                    if (body == null || body.Length != sizeof(int)) return;
+                    int decision = BitConverter.ToInt32(body, 0);
+                    if (decision <= lastDecision) return;
+                    lastDecision = decision;
+                }
                 if (op == Op.Receipt && book.Pending[lane] != null)
                 {
                     book.Pending[lane] = outgoing = null;
@@ -139,7 +186,7 @@ namespace InterdimensionalLink
                     retry = 0;
                     if (!book.Busy) { book.Owner = Guid.Empty; book.OwnerAccount = 0; }
                     LastFlow = now;
-                    Sending = "已送达";
+                    Sending = L.Delivered;
                 }
                 else if (op == Op.Ready)
                 {
@@ -148,7 +195,11 @@ namespace InterdimensionalLink
                     if (!granted) retry = 0;
                     granted = true;
                 }
-                else if (op == Op.Blocked) { Sending = "对方堵塞"; if (outgoing.Data == null) granted = false; }
+                else if (op == Op.Blocked)
+                {
+                    Sending = lane == Lanes.Power ? L.NoDemand : L.PeerBlocked;
+                    if (outgoing.Data == null) granted = false;
+                }
                 return;
             }
             if (seq < rx) return;
@@ -167,7 +218,7 @@ namespace InterdimensionalLink
                 rx = seq;
                 incoming = new Parcel { Id = id, Item = System.Text.Encoding.UTF8.GetString(body) };
                 received = fragments = 0;
-                reserved = false;
+                reserved = powerOffered = false;
                 answer = 0;
                 return;
             }
@@ -175,6 +226,7 @@ namespace InterdimensionalLink
             if (op == Op.Offer) { answer = 0; return; }
             if (!reserved || op != Op.Cargo || body.Length < 6) return;
             int size = BitConverter.ToInt32(body, 0);
+            if (lane == Lanes.Power && size != sizeof(float)) return;
             int part = body[4];
             int offset = part * PartSize;
             if (size < 1 || size > Limit || offset >= size || body.Length != 5 + Math.Min(size - offset, PartSize)) return;
@@ -192,13 +244,17 @@ namespace InterdimensionalLink
 
         public void Simulate(double now, bool enabled)
         {
+            // Revoke on the first simulation tick after losing the load. Still
+            // accept an already-paid packet into staging until the wire returns.
+            if (powerOffered && incoming != null && now < answer &&
+                (!enabled || !ports.CanDeliver(lane, incoming.Item))) answer = 0;
             if (incoming != null && now >= answer)
             {
                 answer = now + .25;
                 if (!enabled || !ports.CanDeliver(lane, incoming.Item))
                 {
-                    Receiving = "出口堵塞";
-                    send(Op.Blocked, rx, incoming.Id, null);
+                    Receiving = L.OutletBlocked;
+                    Respond(Op.Blocked);
                 }
                 else if (received > 0 && received == fragments)
                 {
@@ -206,21 +262,22 @@ namespace InterdimensionalLink
                     {
                         Guid id = delivered[lane] = incoming.Id;
                         incoming = null;
+                        powerOffered = false;
                         LastFlow = now;
-                        Receiving = "已接收";
+                        Receiving = L.Received;
                         send(Op.Receipt, rx, id, null);
                     }
                     else
                     {
-                        Receiving = "货物不兼容";
-                        send(Op.Blocked, rx, incoming.Id, null);
+                        Receiving = L.InvalidCargo;
+                        Respond(Op.Blocked);
                     }
                 }
                 else
                 {
                     reserved = true;
-                    Receiving = "接收中";
-                    send(Op.Ready, rx, incoming.Id, null);
+                    Receiving = L.Receiving;
+                    Respond(Op.Ready);
                 }
             }
             if (!enabled || now < retry) return;
@@ -228,7 +285,7 @@ namespace InterdimensionalLink
             {
                 // The pipe may have changed while waiting, or the sender may have paused.
                 if (ports.Peek(lane) != outgoing.Item) outgoing = null;
-                if (now - grantTime > (account == 0 ? .6 : 2.0)) granted = false;
+                if (now - grantTime > (lane == Lanes.Power ? PowerGrantSeconds : account == 0 ? .6 : 2.0)) granted = false;
             }
             if (outgoing == null)
             {
@@ -236,12 +293,12 @@ namespace InterdimensionalLink
                 if (outgoing == null)
                 {
                     string item = ports.Peek(lane);
-                    if (item == null) { Sending = "等待输入"; return; }
+                    if (item == null) { Sending = L.WaitInput; return; }
                     outgoing = new Parcel { Id = Guid.NewGuid(), Item = item };
                 }
                 tx++;
                 granted = false;
-                Sending = "查询出口";
+                Sending = L.Checking;
             }
             retry = now + .20;
             if (!granted)
@@ -252,19 +309,18 @@ namespace InterdimensionalLink
             }
             if (outgoing.Data == null)
             {
-                outgoing.Data = ports.Take(lane, outgoing.Item);
-                if (outgoing.Data == null)
+                if (lane == Lanes.Power) { Sending = L.WaitPower; return; }
+                var data = ports.Take(lane, outgoing.Item);
+                if (data == null)
                 {
                     outgoing = null;
-                    Sending = "输入变化";
+                    Sending = L.Changed;
                     return;
                 }
-                book.Owner = peer;
-                book.OwnerAccount = account;
-                book.Pending[lane] = outgoing;
+                Commit(data);
             }
             byte[] bytes = outgoing.Data;
-            Sending = "等待签收";
+            Sending = L.InTransit;
             // Probe for a receipt before retrying a large reliable message. If the output
             // became blocked the receiver retains its copy and won't issue another Ready.
             if (account != 0) { waitingReceipt = true; granted = false; retry = now + 3; }

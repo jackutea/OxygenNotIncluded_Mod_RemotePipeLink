@@ -1,4 +1,4 @@
-// node render.cjs · requires @resvg/resvg-js 2.6.2
+// node render.cjs requires @resvg/resvg-js 2.6.2
 const fs = require('fs'), path = require('path')
 const {Resvg} = require('@resvg/resvg-js')
 const dir = path.resolve(__dirname,'../package/anim/assets/interdimensional_link')
@@ -29,29 +29,41 @@ function machine(frame,placement=false){
    '<path d="'+d+'" fill="none" stroke="black" stroke-width="'+wide+'"/>'
   return P(d,'none',ink,wide+4)+P(d,'none','#353440',wide)+G('translate(-1 -2)',P(d,'none','#737179',wide*.59))+G('translate(-1 -5)',P(d,'none','#aaa7a1',1.3))
  }
- function port(y,i,right){
-  let hue=['#a3dfc7','#7ab9e6','#e6a963'][i]
+ // Top to bottom, matching the building cells and the four panel lamps.
+ const ports=[
+  {light:'#ffe15a',socket:
+   P('M-8 -14H8L15 -7V7L8 14H-8L-15 7V-7Z','#353045',ink,1.5)+
+   P('M-13 -6L-7 -12H6','none','#8e7f71',1.4)+
+   P('M-2 -12H8L2 -3H9L-5 12L-2 2H-9Z','#ffda3f',ink,1.5)+
+   P('M-6 0L-1 -10H5','none','#fff4a6',1.6)},
+  {light:'#87f1ae',hue:'#a3dfc7',icon:C(-3,2,3,'#34434d',ink,1)+C(4,-2,2,'#34434d',ink,1)},
+  {light:'#7cdbff',hue:'#7ab9e6',icon:P('M0 -6Q-8 3 -2 5Q8 7 0 -6','#34434d',ink,1)},
+  {light:'#ffb95c',hue:'#e6a963',icon:R(-5,-4,10,9,1,'#46414a',ink,1.3)}
+ ]
+ function port(y,channel,right){
+  const face=channel.socket
+   ? (right?G('scale(-1 1)',channel.socket):channel.socket)
+   : P('M-12 5L-5 -9L7 -9L13 2L7 10H-5Z',channel.hue,ink,1.5)+
+     P('M-6 -7H6L9 -2','none',paper,1.6)+channel.icon
   return G('translate(50 '+y+')',
    R(-36,-26,80,52,12,'#252432',ink,2.6)+R(-31,-23,70,42,9,'#45414c')+
    P('M-27 -17Q-24 -21 -15 -20H29','none','#918a82',2)+
    C(2,2,24,'#211e29')+ C(0,0,23,'#918472')+C(-1,-1,19,'#efd499',ink,1.5)+
    C(0,0,16,'#42424e',ink,2.4)+C(1,1,12,'#242632',ink,1)+
-   P('M-12 5L-5 -9L7 -9L13 2L7 10H-5Z',hue,ink,1.5)+
-   P('M-6 -7H6L9 -2','none',paper,1.6)+
-   (i===0?C(-3,2,3,'#34434d',ink,1)+C(4,-2,2,'#34434d',ink,1):i===1?P('M0 -6Q-8 3 -2 5Q8 7 0 -6','#34434d',ink,1):R(-5,-4,10,9,1,'#46414a',ink,1.3))+
+   face+
    P('M-12 -18q7 -6 17 -3M-20 0l1 6','none',paper,1.4)+
-   bolt(28,-14)+bolt(28,12,75)+
+   bolt(28,-14)+(channel.socket?'':bolt(28,12,75))+
    G('translate(-30 0) scale('+(right?-1:1)+' 1)',P('M-9 -8L1 0L-9 8Z',right?'#91e097':'#fff9d9',ink,1.7)))
  }
  function side(right){
   return (right?G('translate(300 0) scale(-1 1)',body()):body())
-  function body(){return pipe('M113 50H74Q50 50 50 83V351Q50 375 86 375H130',23)+
+  function body(){return pipe('M50 50V351Q50 375 86 375H130',23)+
    P('M53 81V347','none','#252635',4)+
-   seq(3,i=>G('translate(50 '+(i*100+102)+')',
+   seq(ports.length-1,i=>G('translate(50 '+(i*100+102)+')',
      R(-17,-13,35,26,4,'#76503e')+R(-15,-12,26,20,2,'#df8651','none')+
      seq(3,k=>P('M-16 '+(k*7-8)+'h32','none',ink,1.4))+P('M-11 -12V6','none','#ffca79',3)))+
-   seq(3,i=>pipe('M48 '+(150+100*i)+'H122',26))+
-   seq(3,i=>port(150+i*100,i,right))}
+   seq(ports.length,i=>pipe('M48 '+(50+100*i)+'H122',26))+
+   seq(ports.length,i=>port(50+i*100,ports[i],right))}
  }
  function core(frame){
   const on=frame>=0, theta=Math.max(frame,0)*45
@@ -96,7 +108,7 @@ function machine(frame,placement=false){
  G('translate(125 304)',rot(on?38+Math.sin(frame*Math.PI/4)*25:-77,P('M-2 5L0 -16L2 5Z','#d2583d',ink,1)))+
  C(125,304,3,'#343543',ink,1.5)+P('M109 315Q126 322 141 314','none','#857966',1.4)+
  R(155,284,40,45,4,'#48424a')+
- seq(3,i=>R(160,288+i*14,30,9,2,on?['#87f1ae','#7cdbff','#ffb95c'][i]:'#8a817d',ink,1.5)+P('M163 '+(290+i*14)+'h18','none',on?'#fffada':'#b7b3a8',1.5))+
+ seq(ports.length,i=>R(160,288+i*10,30,7,2,on?ports[i].light:'#8a817d',ink,1.5)+P('M163 '+(290+i*10)+'h18','none',on?'#fffada':'#b7b3a8',1.5))+
  bolt(94,349)+bolt(202,349,55)+
  P('M68 390L72 370L87 360H211L228 370L235 391Z','#524a4c',ink,2.8)+
  R(82,363,131,20,3,'#e6a44c')+seq(6,i=>P('M'+(95+i*20)+' 364l-11 18h10l11 -18Z',placement?ink:'#2a2831','none'))+

@@ -11,31 +11,88 @@ namespace InterdimensionalLink
     internal sealed class PortAdapter : IPorts
     {
         internal readonly int[] Input = new int[3], Output = new int[3];
+        readonly FlowUtilityNetwork.NetworkItem[] ends = new FlowUtilityNetwork.NetworkItem[6];
+        readonly LinkPowerInput powerIn;
+        readonly LinkPowerOutput powerOut;
         static SolidConduitFlow Rail => Game.Instance.solidConduitFlow;
         static ConduitFlow Flow(int i) => Conduit.GetFlowManager(LinkConfig.Types[i]);
         internal string Problem;
         public PortAdapter(GameObject go)
         {
+            powerIn = go.GetComponent<LinkPowerInput>();
+            powerOut = go.GetComponent<LinkPowerOutput>();
             int cell = Grid.PosToCell(go);
             for (int i = 0; i < 3; i++)
             {
                 Input[i] = Grid.OffsetCell(cell, LinkConfig.Offset(i, false));
                 Output[i] = Grid.OffsetCell(cell, LinkConfig.Offset(i, true));
+                ends[i] = new FlowUtilityNetwork.NetworkItem(LinkConfig.Types[i], Endpoint.Sink, Input[i], go);
+                ends[i + Input.Length] = new FlowUtilityNetwork.NetworkItem(LinkConfig.Types[i], Endpoint.Source, Output[i], go);
             }
+            RefreshEndpoints();
+        }
+
+        static IUtilityNetworkMgr Network(ConduitType type) => type == ConduitType.Solid
+            ? Game.Instance.solidConduitSystem : Conduit.GetNetworkManager(type);
+
+        // Only a dead end is a port. Two or more physical connections mean
+        // through traffic, including corners and branches. Ignore planned pipes.
+        internal static bool Through(UtilityConnections connections)
+        {
+            int bits = (int)connections;
+            return (bits & (bits - 1)) != 0;
+        }
+
+        internal void RefreshEndpoints()
+        {
+            foreach (var end in ends)
+            {
+                var net = Network(end.ConduitType);
+                object current = net.GetEndpoint(end.Cell);
+                if (Through(net.GetConnections(end.Cell, true)))
+                {
+                    if (current == end) net.RemoveFromNetworks(end.Cell, end, true);
+                }
+                else if (current == null) net.AddToNetworks(end.Cell, end, true);
+            }
+        }
+
+        internal void Detach()
+        {
+            foreach (var end in ends)
+            {
+                var net = Network(end.ConduitType);
+                if (net.GetEndpoint(end.Cell) == end) net.RemoveFromNetworks(end.Cell, end, true);
+            }
+        }
+
+        bool IsPort(int index)
+        {
+            var end = ends[index];
+            return Network(end.ConduitType).GetEndpoint(end.Cell) == end;
         }
 
         bool Attached(int lane) => lane == 2 ? Rail.HasConduit(Output[lane]) : Flow(lane).HasConduit(Output[lane]);
         bool Empty(int lane) => lane == 2 ? Rail.IsConduitEmpty(Output[lane]) : Flow(lane).IsConduitEmpty(Output[lane]);
 
+        public string InputState(int lane, string sending)
+        {
+            if (lane == Lanes.Power) return powerIn.HasWire ? sending : L.Unwired;
+            return IsPort(lane) ? sending : L.Through;
+        }
+
         public string OutputState(int lane)
         {
-            if (!Attached(lane)) return "未接管线";
-            return Empty(lane) ? "畅通" : "堵塞";
+            if (lane == Lanes.Power) return !powerOut.Wired ? L.Unwired : powerOut.CanReceive() ? L.Ready : L.Standby;
+            if (!IsPort(lane + Input.Length)) return L.Through;
+            if (!Attached(lane)) return L.NoLine;
+            return Empty(lane) ? L.Ready : L.Blocked;
         }
 
         public bool CanDeliver(int lane, string item)
         {
-            if (!Attached(lane) || !Empty(lane)) return false;
+            if (lane == Lanes.Power) return item == Lanes.Electricity && powerOut.CanReceive();
+            if (!IsPort(lane + Input.Length) || !Attached(lane) || !Empty(lane)) return false;
             if (lane == 2) return Cargo.Prefab(item) != null;
             if (!int.TryParse(item, out var hash)) return false;
             var e = ElementLoader.FindElementByHash((SimHashes)hash);
@@ -44,6 +101,8 @@ namespace InterdimensionalLink
 
         public string Peek(int lane)
         {
+            if (lane == Lanes.Power) return powerIn.HasWire ? Lanes.Electricity : null;
+            if (!IsPort(lane)) return null;
             int c = Input[lane];
             if (lane == 2)
             {
@@ -62,15 +121,15 @@ namespace InterdimensionalLink
 
         public byte[] Take(int lane, string item)
         {
-            if (Peek(lane) != item) return null;
+            if (lane == Lanes.Power || Peek(lane) != item) return null;
             int c = Input[lane];
             if (lane == 2)
             {
                 var pickup = Rail.GetPickupable(Rail.GetContents(c).pickupableHandle);
                 byte[] bytes;
                 try { bytes = Cargo.Save(pickup); }
-                catch (Exception ex) { Problem = "轨道货物无法保存"; Debug.LogWarning("[InterdimensionalLink] " + ex); return null; }
-                if (bytes.Length > Channel.Limit) { Problem = "货物状态过大，已保留"; return null; }
+                catch (Exception ex) { Problem = L.SaveFailed; Debug.LogWarning("[InterdimensionalLink] " + ex); return null; }
+                if (bytes.Length > Channel.Limit) { Problem = L.TooLarge; return null; }
                 if (Rail.RemovePickupable(c) == null) return null;
                 Util.KDestroyGameObject(pickup.gameObject);
                 Problem = null;
@@ -98,6 +157,12 @@ namespace InterdimensionalLink
         public bool Deliver(int lane, string item, byte[] data)
         {
             if (!CanDeliver(lane, item)) return false;
+            if (lane == Lanes.Power)
+            {
+                if (!Lanes.ValidPower(data)) return false;
+                powerOut.Receive(BitConverter.ToSingle(data, 0));
+                return true;
+            }
             int c = Output[lane];
             if (lane == 2)
             {
@@ -110,7 +175,7 @@ namespace InterdimensionalLink
                 catch (Exception ex)
                 {
                     if (Problem == null) Debug.LogWarning("[InterdimensionalLink] " + ex);
-                    Problem = "轨道货物不兼容";
+                    Problem = L.InvalidCargo;
                     return false;
                 }
             }

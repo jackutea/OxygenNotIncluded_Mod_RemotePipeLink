@@ -56,39 +56,62 @@ namespace InterdimensionalLink
                     Check(def != null && def.WidthInCells == 3 && def.HeightInCells == 4 && def.CraftRecipe.Ingredients[0].amount == 1, "3x4 / 1 kg / " + def.Name);
                     Check(def.GetUISprite() != null && def.BuildingComplete.GetComponents<ISecondaryInput>().Length == 3 &&
                         def.BuildingPreview.GetComponents<ISecondaryOutput>().Length == 3, "icon, preview, ports");
+                    Check(def.RequiresPowerInput && def.RequiresPowerOutput && def.BuildingComplete.GetComponent<RequireInputs>() == null &&
+                        def.BuildingComplete.GetComponents<EnergyConsumer>().Length == 1, "optional power ports, single consumer");
+                    for (int mask = 0; mask < 16; mask++)
+                    {
+                        int count = 0;
+                        for (int bit = 1; bit <= 8; bit <<= 1) if ((mask & bit) != 0) count++;
+                        if (PortAdapter.Through((UtilityConnections)mask) != (count >= 2))
+                            throw new Exception("wrong endpoint for connection mask " + mask);
+                    }
+                    Check(true, "all straight, corner, branch and end masks");
                     Grid.GetVisibleCellRangeInActiveWorld(out var min, out var max);
                     int middle = Grid.XYToCell((min.x+max.x)/2, (min.y+max.y)/2);
                     for (int i=0; i<Grid.CellCount; i++)
                     {
                         int c = (i+middle)%Grid.CellCount;
                         if (!Grid.IsValidCell(c) || Grid.WorldIdx[c]!=ClusterManager.Instance.activeWorldId || Grid.Visible[c]==0) continue;
-                        if (!Grid.Objects[Grid.OffsetCell(c,0,-1),(int)ObjectLayer.FoundationTile]) continue;
+                        if (!Grid.IsValidCell(Grid.OffsetCell(c,0,-1)) || !Grid.Solid[Grid.OffsetCell(c,0,-1)]) continue;
                         bool free=true;
                         for(int dx=-1;dx<=1;dx++)
                         for(int dy=-1;dy<4;dy++)
                         {
                             int cell=Grid.OffsetCell(c,dx,dy);
+                            if (dy == 3 && Grid.IsValidCell(cell) && Grid.Objects[cell,(int)ObjectLayer.Wire]) free=false;
                             if (!Grid.IsValidCell(cell) || Grid.Visible[cell]==0 || (dy<0 ? !Grid.Solid[cell] : Grid.Solid[cell] || Grid.Objects[cell,(int)ObjectLayer.Building]!=null || Grid.Objects[cell,(int)ObjectLayer.GasConduit]!=null || Grid.Objects[cell,(int)ObjectLayer.LiquidConduit]!=null || Grid.Objects[cell,(int)ObjectLayer.SolidConduit]!=null))
                                 free=false;
                         }
-                        if (free) { origin=c; break; }
+                        if (free && def.IsValidPlaceLocation(def.BuildingPreview, c, Orientation.Neutral, out _))
+                        { origin=c; break; }
                     }
                     Check(origin>0,"placement");
                     var material = new[]{new Tag("Cuprite")};
                     building = def.Build(origin, Orientation.Neutral, null, material, 295f, false);
                     CameraController.Instance.SetTargetPos(Grid.CellToPosCCC(origin,Grid.SceneLayer.Building)+Vector3.up*1.6f,5f,false);
                     for(int i=0;i<3;i++)
-                    for(int j=0;j<2;j++)
                     {
-                        int cell=Grid.OffsetCell(origin, LinkConfig.Offset(i,j==1));
                         var cd=Assets.GetBuildingDef(conduits[i]);
-                        if(!Grid.Objects[cell,(int)cd.ObjectLayer]) cd.Build(cell,Orientation.Neutral,null,material,295f,false);
+                        for (int dx=-1;dx<=1;dx++)
+                        for (int dy=0;dy<4;dy++)
+                        {
+                            int cell = Grid.OffsetCell(origin, dx, dy);
+                            if (!cd.IsValidPlaceLocation(cd.BuildingPreview, cell, Orientation.Neutral, out var reason))
+                                throw new Exception(conduits[i] + " at " + dx + "," + dy + " " + reason);
+                        }
+                        Check(true, conduits[i] + " can be placed across all 12 cells");
+                        foreach (int cell in TestLine(i))
+                            cd.Build(cell,Orientation.Neutral,null,material,295f,false);
                     }
                 }
                 if(ticks==18)
                 {
                     link=building.GetComponent<Connector>();
                     Check(link.Link!=null && link.Link.Error==null,"spawn / UDP "+link.Link?.Error);
+                    var powerIn = building.GetComponent<LinkPowerInput>();
+                    var powerOut = building.GetComponent<LinkPowerOutput>();
+                    Check(powerIn.PowerCell == Grid.OffsetCell(origin,-1,3) && powerOut.PowerCell == Grid.OffsetCell(origin,1,3) &&
+                        ((IEnergyConsumer)powerIn).WattsUsed == 0 && link.Active, "top power ports, no idle draw, materials active");
                     Game.Instance.gasConduitSystem.Update();
                     Game.Instance.liquidConduitSystem.Update();
                     Game.Instance.solidConduitSystem.Update();
@@ -100,6 +123,7 @@ namespace InterdimensionalLink
                 {
                     Check(UnityEngine.Object.FindFirstObjectByType<LinkScreen>()!=null,"selection side screen");
                     Debug.Log("[LinkTest] address "+link.Link.Address);
+                    for (int lane = 0; lane < 3; lane++) TestBypass(lane);
                     var a=link.Ports;
                     for(int i=0;i<2;i++)
                     {
@@ -142,6 +166,64 @@ namespace InterdimensionalLink
                 Debug.LogWarning("[LinkTest] FAIL "+e);
                 End();
             }
+        }
+
+        // Bend down through the input, across the middle, then up through the output.
+        static int[] TestLine(int lane)
+        {
+            int left = Grid.OffsetCell(origin, LinkConfig.Offset(lane,false));
+            int right = Grid.OffsetCell(origin, LinkConfig.Offset(lane,true));
+            return new[] { Grid.CellAbove(left), left, Grid.CellRight(left), right, Grid.CellAbove(right) };
+        }
+
+        static void TestBypass(int lane)
+        {
+            var cells = TestLine(lane);
+            var type = LinkConfig.Types[lane];
+            var game = Game.Instance;
+            IUtilityNetworkMgr net = lane == 2 ? game.solidConduitSystem : Conduit.GetNetworkManager(type);
+            System.Action refresh = () =>
+            {
+                link.Ports.RefreshEndpoints();
+                game.gasConduitSystem.Update();
+                game.liquidConduitSystem.Update();
+                game.solidConduitSystem.Update();
+            };
+            var source = new FlowUtilityNetwork.NetworkItem(type,Endpoint.Source,cells[0],building);
+            var sink = new FlowUtilityNetwork.NetworkItem(type,Endpoint.Sink,cells[4],building);
+            net.AddToNetworks(cells[0],source,true);
+            net.AddToNetworks(cells[4],sink,true);
+            var directions = new[] { UtilityConnections.Down, UtilityConnections.Up | UtilityConnections.Right,
+                UtilityConnections.Left | UtilityConnections.Right, UtilityConnections.Left | UtilityConnections.Up, UtilityConnections.Down };
+            for(int i=0;i<cells.Length;i++) net.SetConnections(directions[i],cells[i],true);
+            refresh();
+            Check(net.GetEndpoint(cells[1]) == null && net.GetEndpoint(cells[3]) == null, type + " bypass frees both ports");
+            if (lane == 2)
+            {
+                var rail = game.solidConduitFlow;
+                var ore = Util.KInstantiate(Assets.GetPrefab(new Tag("Cuprite")),Grid.CellToPosCCC(cells[0],Grid.SceneLayer.SolidConduitContents));
+                ore.SetActive(true);
+                foreach(var cmp in ore.GetComponents<KMonoBehaviour>()) cmp.Spawn();
+                ore.GetComponent<PrimaryElement>().Mass = 1;
+                rail.AddPickupable(cells[0],ore.GetComponent<Pickupable>());
+                for (int i=0;i<6;i++) rail.Sim200ms(1f);
+                Check(!rail.IsConduitEmpty(cells[4]) && rail.RemovePickupable(cells[4]).gameObject == ore, "ore passes through both ports");
+                Util.KDestroyGameObject(ore);
+            }
+            else
+            {
+                var flow = Conduit.GetFlowManager(type);
+                var element = lane == 0 ? SimHashes.Oxygen : SimHashes.Water;
+                flow.SetContents(cells[0],new ConduitFlow.ConduitContents(element,.5f,300f,byte.MaxValue,0));
+                for (int i=0;i<6;i++) flow.Sim200ms(1f);
+                Check(flow.GetContents(cells[4]).mass == .5f && flow.GetContents(cells[4]).element == element, element + " passes through both ports");
+                flow.RemoveElement(cells[4], 10);
+            }
+            net.RemoveFromNetworks(cells[0],source,true);
+            net.RemoveFromNetworks(cells[4],sink,true);
+            foreach (int cell in cells) net.SetConnections(0,cell,true);
+            refresh();
+            Check(net.GetEndpoint(cells[1]) != null && net.GetEndpoint(cells[3]) != null, type + " terminals restored after cutting");
         }
 
         sealed class Sink : IPorts
@@ -215,7 +297,7 @@ namespace InterdimensionalLink
             if(ticks>60 && link.Link.Found.Count>0 && link.Link.Dialing==null)
             {
                 var ui=UnityEngine.Object.FindFirstObjectByType<LinkScreen>();
-                foreach(var b in ui.GetComponentsInChildren<UnityEngine.UI.Button>()) if(b.name=="连接") { b.onClick.Invoke(); break; }
+                foreach(var b in ui.GetComponentsInChildren<UnityEngine.UI.Button>()) if(b.name==L.Connect) { b.onClick.Invoke(); break; }
             }
             if(station.Incoming!=null && !accepted)
             {
@@ -244,7 +326,82 @@ namespace InterdimensionalLink
             if(ticks==156) link.StartCoroutine(Capture(".liquid.png"));
             if(ticks==165) OverlayScreen.Instance.ToggleOverlay(OverlayModes.SolidConveyor.ID,false);
             if(ticks==178) link.StartCoroutine(Capture(".rails.png"));
-            if(received && ticks>194) { link.Link.Disconnect(); remote.Dispose(); StartSteam(); }
+            if(received && ticks>194 && TestPower(t)) { link.Link.Disconnect(); remote.Dispose(); StartSteam(); }
+        }
+
+        // Use two isolated wires and temporary batteries in the paused test save.
+        // The UDP peer delivers back through this building's separate output.
+        static Battery supply, load;
+        static int wiredAt;
+        static double addedLoad;
+        static Battery TestBattery()
+        {
+            var def = Assets.GetBuildingDef("Battery");
+            for (int i = 0; i < Grid.CellCount; i++)
+            {
+                int cell = (origin + i) % Grid.CellCount;
+                if (Grid.WorldIdx[cell] != ClusterManager.Instance.activeWorldId || Grid.Visible[cell] == 0 ||
+                    Grid.Solid[cell] || Grid.Objects[cell, (int)ObjectLayer.Wire] ||
+                    !def.IsValidPlaceLocation(def.BuildingPreview, cell, Orientation.Neutral, out _)) continue;
+                var go = def.Build(cell, Orientation.Neutral, null, new[] {new Tag("Cuprite")}, 295f, false);
+                var battery = go.GetComponent<Battery>();
+                battery.joulesLostPerSecond = 0;
+                return battery;
+            }
+            throw new Exception("no space for test battery");
+        }
+
+        static bool TestPower(double now)
+        {
+            var input = building.GetComponent<LinkPowerInput>();
+            var output = building.GetComponent<LinkPowerOutput>();
+            var circuits = Game.Instance.circuitManager;
+            if (wiredAt == 0)
+            {
+                Check(!output.Wired && !output.CanReceive(), "unwired output rejects power");
+                foreach (int cell in new[] { input.PowerCell, output.PowerCell })
+                    Assets.GetBuildingDef("Wire").Build(cell, Orientation.Neutral, null, new[] {new Tag("Cuprite")}, 295f, false);
+                supply = TestBattery();
+                load = TestBattery();
+                wiredAt = ticks;
+                return false;
+            }
+            if (ticks - wiredAt < 5) return false;
+            if (addedLoad == 0)
+            {
+                circuits.Sim200msFirst(.2f);
+                input.EnergySim200ms(.2f);
+                Check(input.IsConnected && output.Wired && input.CircuitID != output.CircuitID, "separate input and output circuits");
+                Check(!output.CanReceive(), "bare output wire rejects power");
+                supply.EnergySim200ms(.2f);
+                load.EnergySim200ms(.2f);
+                supply.AddEnergy(125f);
+                circuits.GetBatteriesOnCircuit(input.CircuitID).Add(supply);
+                circuits.Sim200msLast(.2f);
+                Check(supply.JoulesAvailable == 125f && ((IEnergyConsumer)input).WattsUsed == 0, "no draw before grant");
+                circuits.GetBatteriesOnCircuit(output.CircuitID).Add(load);
+                Check(output.CanReceive(), "battery enables output");
+                addedLoad = now;
+                return false;
+            }
+            if (now - addedLoad > 3) throw new Exception("power timeout " + link.Link.Pipes[Lanes.Power].Sending +
+                " source=" + supply.JoulesAvailable + " output=" + output.JoulesAvailable + " received=" + load.JoulesAvailable);
+            if (supply.JoulesAvailable > 0 && ((IEnergyConsumer)input).WattsUsed > 0)
+            {
+                circuits.Sim200msLast(.2f);
+                var packet = link.Link.Book.Pending[Lanes.Power];
+                Check(supply.JoulesAvailable == 0 && packet != null && BitConverter.ToSingle(packet.Data,0) == 125f,
+                    "power circuit debits and journals actual partial supply");
+            }
+            output.EnergySim200ms(.2f);
+            if (output.JoulesAvailable > 0) circuits.Sim200msLast(.2f);
+            if (load.JoulesAvailable == 0 || link.Link.Book.Busy) return false;
+            Check(load.JoulesAvailable == 125f && output.JoulesAvailable == 0, "UDP power delivered to battery exactly once");
+            circuits.GetBatteriesOnCircuit(input.CircuitID).Remove(supply);
+            circuits.GetBatteriesOnCircuit(output.CircuitID).Remove(load);
+            Util.KDestroyGameObject(supply.gameObject);
+            Util.KDestroyGameObject(load.gameObject);
+            return true;
         }
         static void RailTest(string tag)
         {

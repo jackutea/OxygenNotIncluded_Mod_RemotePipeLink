@@ -74,7 +74,7 @@ namespace InterdimensionalLink
             }
             catch (SocketException e)
             {
-                Error = "UDP " + port + " 无法监听 (" + e.ErrorCode + ")";
+                Error = L.ListenError + " UDP " + port + " (" + e.ErrorCode + ")";
                 Dispose();
             }
         }

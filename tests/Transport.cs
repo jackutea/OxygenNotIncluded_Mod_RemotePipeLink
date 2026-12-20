@@ -9,13 +9,15 @@ namespace InterdimensionalLink
     {
         class Port : IPorts
         {
-            public readonly bool[] Free = { true, true, true };
-            public readonly byte[][] Input = new byte[3][];
-            public readonly List<byte[]>[] Received = { new List<byte[]>(), new List<byte[]>(), new List<byte[]>() };
-            public string Peek(int lane) => Input[lane] == null ? null : "item" + lane;
-            public bool CanDeliver(int lane, string name) => Free[lane] && name == "item" + lane;
+            public readonly bool[] Free = { true, true, true, true };
+            public readonly byte[][] Input = new byte[Lanes.Count][];
+            public readonly List<byte[]>[] Received = { new List<byte[]>(), new List<byte[]>(), new List<byte[]>(), new List<byte[]>() };
+            static string Item(int lane) => lane == Lanes.Power ? Lanes.Electricity : "item" + lane;
+            public string Peek(int lane) => Input[lane] == null ? null : Item(lane);
+            public bool CanDeliver(int lane, string name) => Free[lane] && name == Item(lane);
             public byte[] Take(int lane, string item)
             {
+                if (lane == Lanes.Power) throw new Exception("Power must come from the circuit");
                 byte[] b = Input[lane];
                 Input[lane] = null;
                 return b;
@@ -23,10 +25,83 @@ namespace InterdimensionalLink
             public bool Deliver(int lane, string item, byte[] data)
             {
                 if (!CanDeliver(lane, item)) return false;
+                if (lane == Lanes.Power && !Lanes.ValidPower(data)) return false;
                 Received[lane].Add(data);
                 Free[lane] = false;
                 return true;
             }
+        }
+
+        static void PowerCases(ulong account)
+        {
+            const int p = Lanes.Power;
+            var a = new Port();
+            var b = new Port();
+            var src = new Journal();
+            var dst = new Journal();
+            Guid x = Guid.NewGuid(), y = Guid.NewGuid();
+            double t = 1;
+            Channel left = null, right = null;
+            System.Action stale = null;
+            bool loseReceipt = true;
+            System.Action pair = () =>
+            {
+                left = new Channel(p, src, y, a, (op, seq, id, data) => right.Receive(op, seq, id, data, t), account);
+                right = new Channel(p, dst, x, b, (op, seq, id, data) =>
+                {
+                    if (op == Op.Receipt && loseReceipt) return;
+                    if (op == Op.Ready) stale = () => left.Receive(op, seq, id, data, t);
+                    left.Receive(op, seq, id, data, t);
+                }, account);
+            };
+            pair();
+            a.Input[p] = new byte[0];
+            b.Free[p] = false;
+            left.Simulate(t, true);
+            right.Simulate(t, true);
+            Assert(!left.CanDrawPower(t) && !src.Busy, "unwired receiver draws zero");
+            b.Free[p] = true;
+            t += .3;
+            right.Simulate(t, true);
+            Assert(left.CanDrawPower(t) && !left.CanDrawPower(t + 1), "power grant is time limited");
+            b.Free[p] = false;
+            t += .033;
+            right.Simulate(t, true);
+            stale();
+            Assert(!left.CanDrawPower(t), "unplug revokes even reordered permission");
+            b.Free[p] = true;
+            t += .3;
+            right.Simulate(t, true);
+            left.Simulate(t, true);
+            left.CommitPower(0);
+            Assert(!src.Busy && left.CanDrawPower(t), "zero supply creates no parcel");
+            left.CommitPower(37.5f);
+            Assert(!left.CanDrawPower(t) && src.Busy, "only one power tick can be outstanding");
+            left.Simulate(t, true);
+            b.Free[p] = false;
+            right.Simulate(t, true);
+            Assert(src.Busy && !left.CanDrawPower(t) && b.Received[p].Count == 0, "unplug in flight retains paid energy");
+            b.Free[p] = true;
+            t += .3;
+            right.Simulate(t, true);
+            Assert(b.Received[p].Count == 1 && BitConverter.ToSingle(b.Received[p][0], 0) == 37.5f,
+                "only actual partial supply arrives");
+            src = Journal.Restore(src.Save());
+            dst = Journal.Restore(dst.Save());
+            Assert(src.Busy && src.Owner == y && src.OwnerAccount == account, "pending power retains destination");
+            loseReceipt = false;
+            pair();
+            t += 1;
+            left.Simulate(t, true);
+            Assert(!src.Busy && b.Received[p].Count == 1, "lost power receipt survives reload without duplicate");
+            b.Input[p] = new byte[0];
+            right.Simulate(t, true);
+            left.Simulate(t, true);
+            Assert(right.CanDrawPower(t), "reverse power is independent");
+            right.CommitPower(Lanes.MaxJoules);
+            right.Simulate(t, true);
+            left.Simulate(t, true);
+            Assert(!dst.Busy && a.Received[p].Count == 1, "reverse power acknowledged");
         }
         static int passed;
         static void Assert(bool ok, string msg)
@@ -198,6 +273,17 @@ namespace InterdimensionalLink
                 dst.Accept(t);
                 run(4);
                 Assert(src.Partner!=null && dst.Partner!=null && src.Partner.Steam,"Steam paired");
+                input.Input[Lanes.Power] = new byte[0];
+                output.Free[Lanes.Power] = false;
+                run(12);
+                Assert(!src.Pipes[Lanes.Power].CanDrawPower(t), "Steam unwired output refuses power");
+                output.Free[Lanes.Power] = true;
+                run(8);
+                Assert(src.Pipes[Lanes.Power].CanDrawPower(t), "Steam grants power after wiring");
+                src.Pipes[Lanes.Power].CommitPower(75);
+                input.Input[Lanes.Power] = null;
+                run(10);
+                Assert(output.Received[Lanes.Power].Count == 1 && !src.Book.Busy, "Steam power signed for once");
                 var lanPeer=new Peer(a,Guid.NewGuid(),"LanOnly",new Port(),new Journal());
                 lanPeer.Search(t,Lan.Parse("127.0.0.1:48534"));
                 run(6);
@@ -249,13 +335,15 @@ namespace InterdimensionalLink
             }
         }
 
-        static void LegacySave()
+        static void LegacySave(byte version)
         {
             Guid owner=Guid.NewGuid(), item=Guid.NewGuid();
             using (var ms=new System.IO.MemoryStream())
             using (var w=new System.IO.BinaryWriter(ms))
             {
-                w.Write((byte)1);
+                w.Write(version);
+                ulong account = version == 1 ? 0UL : 101UL;
+                if (version == 2) w.Write(account);
                 w.Write(owner.ToByteArray());
                 w.Write(true);
                 w.Write(item.ToByteArray());
@@ -266,10 +354,13 @@ namespace InterdimensionalLink
                 w.Write(false);
                 w.Write(1);
                 w.Write(owner.ToByteArray());
+                if (version == 2) w.Write(account);
                 for(int i=0;i<3;i++) w.Write(item.ToByteArray());
                 var book=Journal.Restore(ms.ToArray());
-                Assert(book.Busy && book.Owner==owner && book.OwnerAccount==0 && book.Pending[0].Id==item &&
-                    book.Last[Tuple.Create(owner,0UL)][2]==item,"v1 LAN save with unacknowledged cargo and receipt history");
+                var history = book.Last[Tuple.Create(owner,account)];
+                Assert(book.Busy && book.Owner==owner && book.OwnerAccount==account && book.Pending[0].Id==item &&
+                    history[2]==item && history[Lanes.Power]==Guid.Empty && book.Pending[Lanes.Power]==null,
+                    "v"+version+" save with unacknowledged cargo and receipt history");
             }
         }
 
@@ -279,7 +370,17 @@ namespace InterdimensionalLink
             Assert(Lan.Parse("1.0.1") == null && Lan.Parse("300.1.2.3") == null && Lan.Parse("10.0.0.1:65536") == null, "bad addresses");
             LossAndRejoin();
             BlockAfterGrant();
-            LegacySave();
+            LegacySave(1);
+            LegacySave(2);
+            PowerCases(0);
+            PowerCases(101);
+            Assert(!Lanes.ValidPower(new byte[1]) && !Lanes.ValidPower(BitConverter.GetBytes(float.NaN)) &&
+                !Lanes.ValidPower(BitConverter.GetBytes(-1f)) && !Lanes.ValidPower(BitConverter.GetBytes(Lanes.MaxJoules + 1)),
+                "invalid power packets rejected");
+            L.SetLanguage("zh_klei");
+            Assert(L.Power == "电力", "Klei locale suffix");
+            L.SetLanguage("unknown");
+            Assert(L.Power == "Power", "English fallback");
             SteamCases();
             using (var host = new Hub(1, 48533))
             using (var guest = new Hub(1, 48534))
@@ -319,6 +420,13 @@ namespace InterdimensionalLink
                 dst.Accept(t);
                 run(4);
                 Assert(src.Partner!=null && dst.Partner!=null && other.Partner==null, "pair by connector ID");
+                b.Input[Lanes.Power] = new byte[0];
+                run(8);
+                Assert(dst.Pipes[Lanes.Power].CanDrawPower(t), "UDP reverse power permission");
+                dst.Pipes[Lanes.Power].CommitPower(125);
+                b.Input[Lanes.Power] = null;
+                run(10);
+                Assert(a.Received[Lanes.Power].Count == 1 && !dst.Book.Busy, "UDP power delivered and signed for");
                 b.Free[0]=false;
                 for(int i=0;i<3;i++) a.Input[i]=new byte[]{(byte)i,255};
                 b.Input[0]=new byte[]{7};
@@ -339,6 +447,19 @@ namespace InterdimensionalLink
                 var server = new Peer(peer,Guid.NewGuid(),"server",new Port(),new Journal());
                 var ticket=Guid.NewGuid();
                 var reply=new Device {Id=client.Id, Address=new IPEndPoint(IPAddress.Loopback,48533)};
+                var request=Guid.NewGuid();
+                server.Handle(reply,Op.Invite,request,0,0,Guid.Empty,new byte[0],0);
+                var first=server.Incoming;
+                server.Handle(reply,Op.Invite,request,0,0,Guid.Empty,new byte[0],1);
+                Assert(first != null && first == server.Incoming && first.Until == 30, "retry preserves one invitation and deadline");
+                server.Disconnect();
+                server.Handle(reply,Op.Invite,request,0,0,Guid.Empty,new byte[0],1);
+                Assert(server.Incoming == null, "late retry cannot reopen a declined invitation");
+                var again = new Device { Id = reply.Id, Address = reply.Address };
+                server.Handle(again,Op.Invite,Guid.NewGuid(),0,0,Guid.Empty,new byte[0],1);
+                Assert(server.Incoming != null && server.Incoming != first, "new invitation replaces old notification");
+                server.Tick(31);
+                Assert(server.Incoming == null, "invitation expires even without simulation");
                 client.Search(1, new IPEndPoint(IPAddress.Loopback,48534));
                 peer.Send(server,reply,Op.Advertise,ticket);
                 Thread.Sleep(10);

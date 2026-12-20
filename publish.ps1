@@ -15,7 +15,7 @@ if ($Test -or $Broadcast) {
     $exe = Join-Path ([IO.Path]::GetTempPath()) 'InterdimensionalLink.Tests.exe'
     $gameRefs = $managed
     $managed = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319"
-    Invoke-LinkCompiler $exe $base @("$PSScriptRoot\src\Channel.cs","$PSScriptRoot\src\Lan.cs","$PSScriptRoot\src\Hub.cs","$PSScriptRoot\tests\Transport.cs") 'exe'
+    Invoke-LinkCompiler $exe $base @("$PSScriptRoot\src\Language.cs","$PSScriptRoot\src\Channel.cs","$PSScriptRoot\src\Lan.cs","$PSScriptRoot\src\Hub.cs","$PSScriptRoot\tests\Transport.cs") 'exe'
     $managed = $gameRefs
     if ($Broadcast) { & $exe --broadcast } else { & $exe }
     if ($LASTEXITCODE -ne 0) { throw '协议测试失败' }
@@ -23,6 +23,8 @@ if ($Test -or $Broadcast) {
 Invoke-LinkCompiler "$package\InterdimensionalLink.dll" $refs (Get-ChildItem "$PSScriptRoot\src" -Filter '*.cs').FullName 'library'
 if ($Zip) {
     & "$PSScriptRoot\pack.ps1"
+} else {
+    & "$PSScriptRoot\tests\Version.ps1" -Mod $package
 }
 if ($Install) {
     $dest = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Klei\OxygenNotIncluded\mods\local\InterdimensionalLink'

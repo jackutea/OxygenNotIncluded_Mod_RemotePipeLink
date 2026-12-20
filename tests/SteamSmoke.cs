@@ -94,7 +94,7 @@ namespace InterdimensionalLink
         {
             steamStarted = true;
             OverlayScreen.Instance.ToggleOverlay(OverlayModes.SolidConveyor.ID,false);
-            Click("Steam 好友");
+            Click(L.Friends);
             var hub = Traverse.Create(typeof(Connector)).Field("hub").GetValue<Hub>();
             server = (SteamTransport)hub.Steam;
             server.LogState();
@@ -102,9 +102,9 @@ namespace InterdimensionalLink
                 "Steam signed in, app 457140, virtual port open");
             Check(server.RejectsSelf, "normal Steam policy rejects self");
             Check(link.Link.Error == null, "Steam friends query / panel");
-            Click("全部好友");
+            Click(L.All);
             Check(link.Link.AllFriends && link.Link.Found.TrueForAll(d=>d.Steam && d.Id==Guid.Empty), "Steam all friends filter");
-            Click("全部好友");
+            Click(L.All);
             Check(!link.Link.AllFriends, "Steam in-game filter");
             AllowLocalTest.Enabled = true;
             int hash=Hash.SDBMLower(KleiVersion.ChangeList + "/" + DlcManager.GetActiveContentLetters() + "/" + typeof(Game).Assembly.ManifestModule.ModuleVersionId);
@@ -128,11 +128,12 @@ namespace InterdimensionalLink
                 server.LogState();
                 throw new Exception("Steam test timeout at " + stage + " " + station.Notice + " " + link.Link.Notice);
             }
-            if (stage == 0 && station.Found.Count > 0 && t-stepTime > 1)
+            if (stage == 0 && station.Found.Exists(d => d.Id == link.Link.Id) && t-stepTime > 1)
             {
-                Check(station.Found[0].Id == link.Link.Id && station.Found[0].Steam, "Steam P2P discovery on second virtual port");
+                var target = station.Found.Find(d => d.Id == link.Link.Id);
+                Check(target.Steam, "Steam P2P discovery on second virtual port");
                 link.StartCoroutine(Capture(".steam.png"));
-                station.Connect(station.Found[0],t);
+                station.Connect(target,t);
                 stage++;
             }
             if (stage == 1 && link.Link.Incoming != null)
@@ -143,11 +144,16 @@ namespace InterdimensionalLink
             }
             if (stage == 2 && t-stepTime > .5)
             {
-                Click("接受连接");
+                var note = Traverse.Create(link).Field("request").GetValue<Notification>();
+                var entries = Traverse.Create(NotificationScreen.Instance).Field("entriesByMessage").GetValue<System.Collections.IDictionary>();
+                Check(note != null && note.clickFocus == link.transform && entries.Contains(note.titleText),
+                    "request on HUD while paused with correct building focus");
+                Click(L.Accept);
                 stage++;
             }
             if (stage == 3 && station.Partner != null)
             {
+                Check(Traverse.Create(link).Field("request").GetValue<Notification>() == null, "accepted request removed");
                 Check(link.Link.Partner.Steam && station.Partner.Steam, "Steam approval via ONI panel");
                 Game.Instance.gasConduitFlow.SetContents(link.Ports.Input[0],new ConduitFlow.ConduitContents(SimHashes.Oxygen,.61f,306.5f,0,217));
                 stepTime=t;
@@ -160,7 +166,7 @@ namespace InterdimensionalLink
                 var g=Game.Instance.gasConduitFlow;
                 if (stage == 4 && t-stepTime > .7)
                 {
-                    Check(g.GetContents(link.Ports.Input[0]).mass==.61f && station.Pipes[0].Receiving=="出口堵塞","Steam backpressure");
+                    Check(g.GetContents(link.Ports.Input[0]).mass==.61f && station.Pipes[0].Receiving==L.OutletBlocked,"Steam backpressure");
                     g.RemoveElement(link.Ports.Output[0],10);
                     stage++;
                 }
@@ -174,7 +180,7 @@ namespace InterdimensionalLink
             }
             if (stage == 6 && t-stepTime > .6)
             {
-                Click("断开");
+                Click(L.Stop);
                 stage++;
             }
             if (stage == 7 && station.Partner == null)
@@ -183,7 +189,7 @@ namespace InterdimensionalLink
                 // Replace the list with just this process before driving the outgoing UI.
                 link.Link.Found.Clear();
                 link.Link.Found.Add(new Device { Account = SteamUser.GetSteamID().m_SteamID, Label = "Steam local test" });
-                Click("连接");
+                Click(L.Connect);
                 Check(link.Link.SelectedFriend != null && link.Link.SelectedFriend.Account==SteamUser.GetSteamID().m_SteamID,
                     "outgoing friend search button");
                 stage++;
@@ -191,7 +197,7 @@ namespace InterdimensionalLink
             if (stage==8 && link.Link.Found.Count>0)
             {
                 Check(link.Link.Found[0].Id==station.Id, "Steam search result matches test building");
-                Click("连接");
+                Click(L.Connect);
                 stage++;
             }
             if (stage==9 && station.Incoming!=null)
@@ -228,8 +234,8 @@ namespace InterdimensionalLink
             }
             if (stage==14 && link.Link.Partner==null)
             {
-                Check(link.Link.Notice=="对方已断开", "remote disconnect");
-                Click("搜索局域网");
+                Check(link.Link.Notice==L.PeerLeft, "remote disconnect");
+                Click(L.Scan);
                 Check(!link.Link.OnSteam && link.Link.Error == null, "return to LAN");
                 client.LogState();
                 server.LogState();
