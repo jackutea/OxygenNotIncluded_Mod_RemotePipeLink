@@ -1,0 +1,43 @@
+PASS  D:\SteamLibrary\steamapps\common\OxygenNotIncluded\InterdimensionalLink\package  place  3 x 4  white lines  coverage 30.1%
+OK manual address
+OK bad addresses
+OK loss, reorder, duplicate, lost receipt
+OK fragment reconstruction
+OK pending destination persisted
+OK saved receipt replay, no duplicate
+OK stale permission after pause does not withdraw
+OK output blocked while packet in flight
+OK no second withdrawal while waiting
+OK in-flight packet commits exactly once after unblocking
+OK v1 LAN save with unacknowledged cargo and receipt history
+OK Steam offline visible
+OK Steam offline does not break UDP
+OK listing sends no invitations or probes
+OK Steam account discovery of two buildings, no LAN name
+OK request for selected building only
+OK Steam paired
+OK LAN does not list busy Steam building
+OK concurrent LAN and Steam pairs share the game
+OK LAN disconnect leaves Steam session active
+OK Steam independent lanes, reverse, backpressure
+OK Steam single 128000-byte payload
+OK missing receipt holds Steam account lock
+OK Steam owner survives save
+OK LAN and wrong Steam account cannot claim a copied building ID
+OK only original recipient can resume
+OK Steam replay, no duplicate deliveries
+OK Steam timeout frees building
+OK real UDP discovery, two connectors on one device
+OK rejection clears both invitations
+OK requires acceptance
+OK pair by connector ID
+OK blocked gas stays in pipe
+OK independent lanes and reverse flow
+OK unblock and acknowledge
+OK heartbeat timeout
+OK ignore reply with wrong search nonce
+OK match outstanding discovery
+OK UDP service binding
+LAN candidate 192.168.0.110:45741
+OK directed LAN broadcast and unicast reply
+40 checks passed

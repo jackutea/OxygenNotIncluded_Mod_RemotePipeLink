@@ -1,0 +1,185 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.Serialization;
+using HarmonyLib;
+using KSerialization;
+using TUNING;
+using UnityEngine;
+
+namespace InterdimensionalLink
+{
+    public sealed class LinkMod : KMod.UserMod2
+    {
+        public override void OnLoad(Harmony harmony)
+        {
+            base.OnLoad(harmony);
+            Debug.Log("[InterdimensionalLink] Loaded 1.1.0");
+        }
+    }
+
+    [HarmonyPatch(typeof(GeneratedBuildings), nameof(GeneratedBuildings.LoadGeneratedBuildings))]
+    internal static class RegisterBuilding
+    {
+        static void Prefix()
+        {
+            const string k = "STRINGS.BUILDINGS.PREFABS.INTERDIMENSIONALLINK.";
+            Strings.Add(k + "NAME", "异维连接器");
+            Strings.Add(k + "DESC", "隔壁殖民地终于愿意把扳手还回来了。");
+            Strings.Add(k + "EFFECT", "通过局域网或 Steam 好友与另一座异维连接器配对，双向传输气体、液体和轨道货物。\n\n左侧输入，右侧输出。对方出口堵塞时，对应管线停止发送。");
+            BUILDINGS.PLANSUBCATEGORYSORTING[LinkConfig.ID] = "storage";
+            ModUtil.AddBuildingToPlanScreen("Base", LinkConfig.ID, "storage", "GasReservoir");
+        }
+    }
+
+    public sealed class LinkConfig : IBuildingConfig
+    {
+        public const string ID = "InterdimensionalLink";
+        internal static readonly ConduitType[] Types = { ConduitType.Gas, ConduitType.Liquid, ConduitType.Solid };
+        internal static CellOffset Offset(int lane, bool output) => new CellOffset(output ? 1 : -1, 2 - lane);
+
+        public override BuildingDef CreateBuildingDef()
+        {
+            var def = BuildingTemplates.CreateBuildingDef(ID, 3, 4, "interdimensional_link_kanim", 100, 10f,
+                new[] { 1f }, MATERIALS.ALL_METALS, 1600f, BuildLocationRule.OnFloor,
+                BUILDINGS.DECOR.NONE, NOISE_POLLUTION.NONE);
+            GeneratedBuildings.RegisterWithOverlay(OverlayScreen.GasVentIDs, ID);
+            GeneratedBuildings.RegisterWithOverlay(OverlayScreen.LiquidVentIDs, ID);
+            GeneratedBuildings.RegisterWithOverlay(OverlayScreen.SolidConveyorIDs, ID);
+            def.Overheatable = false;
+            def.Floodable = false;
+            def.DefaultAnimState = "idle";
+            return def;
+        }
+
+        static void Ports(GameObject go)
+        {
+            for (int i = 0; i < Types.Length; i++)
+            {
+                go.AddComponent<ConduitSecondaryInput>().portInfo = new ConduitPortInfo(Types[i], Offset(i, false));
+                go.AddComponent<ConduitSecondaryOutput>().portInfo = new ConduitPortInfo(Types[i], Offset(i, true));
+            }
+            go.AddOrGet<BuildingCellVisualizer>();
+        }
+        public override void DoPostConfigurePreview(BuildingDef def, GameObject go) => Ports(go);
+        public override void DoPostConfigureUnderConstruction(GameObject go) => Ports(go);
+        public override void DoPostConfigureComplete(GameObject go)
+        {
+            Ports(go);
+            go.AddOrGet<Notifier>();
+            go.AddOrGet<Connector>();
+        }
+    }
+
+    [SerializationConfig(MemberSerialization.OptIn)]
+    public sealed class Connector : KMonoBehaviour, ISim33ms
+    {
+        [Serialize] string identity;
+        [Serialize] byte[] journal;
+        static Hub hub;
+        static int pumped = -1;
+        readonly List<FlowUtilityNetwork.NetworkItem> ends = new List<FlowUtilityNetwork.NetworkItem>();
+        internal Peer Link { get; private set; }
+        internal PortAdapter Ports { get; private set; }
+        Operational operational;
+        Deconstructable dismantle;
+        KBatchedAnimController anim;
+        Notifier notifier;
+        Notification request;
+        bool locked;
+        string state;
+        internal static double Now => Time.realtimeSinceStartup;
+
+        protected override void OnSpawn()
+        {
+            base.OnSpawn();
+            if (hub == null)
+                hub = new Hub(Hash.SDBMLower(KleiVersion.ChangeList + "/" + DlcManager.GetActiveContentLetters() +
+                    "/" + typeof(Game).Assembly.ManifestModule.ModuleVersionId), steam: SteamTransport.Create());
+            if (string.IsNullOrEmpty(identity)) identity = Guid.NewGuid().ToString("N");
+            operational = GetComponent<Operational>();
+            dismantle = GetComponent<Deconstructable>();
+            anim = GetComponent<KBatchedAnimController>();
+            notifier = GetComponent<Notifier>();
+            Ports = new PortAdapter(gameObject);
+            for (int i = 0; i < 3; i++)
+            {
+                AddPort(LinkConfig.Types[i], Endpoint.Sink, Ports.Input[i]);
+                AddPort(LinkConfig.Types[i], Endpoint.Source, Ports.Output[i]);
+            }
+            Link = new Peer(hub, Guid.Parse(identity), Environment.MachineName, Ports, Journal.Restore(journal));
+            LockCargo();
+        }
+
+        void AddPort(ConduitType type, Endpoint direction, int cell)
+        {
+            var item = new FlowUtilityNetwork.NetworkItem(type, direction, cell, gameObject);
+            ends.Add(item);
+            if (type == ConduitType.Solid) Game.Instance.solidConduitSystem.AddToNetworks(cell, item, true);
+            else Conduit.GetNetworkManager(type).AddToNetworks(cell, item, true);
+        }
+
+        [OnSerializing]
+        void SaveCargo()
+        {
+            if (Link != null) journal = Link.Book.Save();
+        }
+
+        protected override void OnCleanUp()
+        {
+            if (Link != null && hub != null)
+            {
+                hub.Remove(Link);
+                if (hub.Count == 0) { hub.Dispose(); hub = null; }
+                Link = null;
+            }
+            if (Game.Instance != null)
+            {
+                foreach (var e in ends)
+                    if (e.ConduitType == ConduitType.Solid)
+                        Game.Instance.solidConduitSystem.RemoveFromNetworks(e.Cell, e, true);
+                    else Conduit.GetNetworkManager(e.ConduitType).RemoveFromNetworks(e.Cell, e, true);
+            }
+            ends.Clear();
+            base.OnCleanUp();
+        }
+
+        void LockCargo()
+        {
+            if (locked == Link.Book.Busy) return;
+            locked = !locked;
+            dismantle.SetAllowDeconstruction(!locked);
+        }
+
+        // Real time keeps invitations and heartbeats working while the colony is paused.
+        void Update()
+        {
+            if (Link == null || hub == null) return;
+            double now = Now;
+            if (pumped != Time.frameCount) { pumped = Time.frameCount; hub.Pump(now); }
+            LockCargo();
+            if (Link.Incoming != null && request == null)
+            {
+                request = new Notification("异维连接请求 · " + Link.Incoming.Label, NotificationType.Neutral,
+                    (list, data) => "点击查看请求。请核对来源，仅接受可信玩家。", expires: false,
+                    custom_click_callback: data => SelectTool.Instance.Select(GetComponent<KSelectable>()),
+                    click_focus: transform);
+                notifier.Add(request);
+            }
+            if (Link.Incoming == null && request != null) { notifier.Remove(request); request = null; }
+            string next = Link.Partner == null ? "idle" : "connected";
+            if (Link.Pipes != null)
+                foreach (var channel in Link.Pipes)
+                    if (now - channel.LastFlow < .85) next = "working";
+            if (next != state) { state = next; anim.Play(state, KAnim.PlayMode.Loop); }
+        }
+
+        public void Sim33ms(float dt)
+        {
+            if (Link?.Pipes == null) return;
+            bool active = operational.IsOperational && !dismantle.IsMarkedForDeconstruction();
+            double now = Now;
+            foreach (var channel in Link.Pipes) channel.Simulate(now, active);
+            LockCargo();
+        }
+    }
+}

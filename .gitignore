@@ -1,0 +1,23 @@
+# Build and release outputs
+/package/InterdimensionalLink.dll
+/package/InterdimensionalLink.pdb
+/InterdimensionalLink.zip
+bin/
+obj/
+
+# Art tooling
+node_modules/
+
+# Local test runs (README links to the two reports)
+/tests/local/*
+!/tests/local/protocol.txt
+!/tests/local/results.txt
+
+# IDE and OS files
+.vs/
+.idea/
+*.user
+*.suo
+.DS_Store
+Thumbs.db
+Desktop.ini

@@ -1,0 +1,63 @@
+OK 3x4 / 1 kg / 异维连接器
+OK icon, preview, ports
+OK placement
+OK spawn / UDP 
+OK selection side screen
+OK connected 0
+OK backpressure 0
+OK delivery 0
+OK mass, heat, germs 0
+OK connected 1
+OK backpressure 1
+OK delivery 1
+OK mass, heat, germs 1
+OK rail ready Cuprite as Cuprite
+OK rail restored Cuprite
+OK prefab, local ID, mass, temperature Cuprite
+OK rail ready Meat as Meat
+OK rail restored Meat
+OK prefab, local ID, mass, temperature Meat
+OK Meat amount expected=1776 actual=1776
+OK rail ready HatchEgg as HatchEgg
+OK rail restored HatchEgg
+OK prefab, local ID, mass, temperature HatchEgg
+OK HatchEgg amount expected=37 actual=37
+OK rail ready BasicSingleHarvestPlantSeed as BasicSingleHarvestPlantSeed
+OK rail restored BasicSingleHarvestPlantSeed
+OK prefab, local ID, mass, temperature BasicSingleHarvestPlantSeed
+OK rail ready BasicBooster as BasicBooster
+OK rail restored BasicBooster
+OK prefab, local ID, mass, temperature BasicBooster
+OK rail ready Atmo_Suit as Atmo_Suit
+OK rail restored Atmo_Suit
+OK prefab, local ID, mass, temperature Atmo_Suit
+OK rail ready Oxygen_Mask as Oxygen_Mask
+OK rail restored Oxygen_Mask
+OK prefab, local ID, mass, temperature Oxygen_Mask
+OK KSerialization pending cargo
+OK UI connect, actual UDP backpressure
+OK UDP sent to actual ONI output and acknowledged
+Steam status Steam 在线 · SDR 就绪 links=0
+OK Steam signed in, app 457140, virtual port open
+OK normal Steam policy rejects self
+OK Steam friends query / panel
+OK Steam all friends filter
+OK Steam in-game filter
+OK Steam P2P discovery on second virtual port
+OK Steam identity / approval required
+OK Steam approval via ONI panel
+OK Steam backpressure
+OK Steam reliable delivery and receipt
+OK Steam disconnect
+OK outgoing friend search button
+OK Steam search result matches test building
+OK outgoing Steam pairing via panel
+OK Steam liquid mass, temperature and germs
+OK Steam rail HatchEgg incubation and temperature
+OK remote disconnect
+OK return to LAN
+Steam status Steam 在线 · SDR 就绪 links=1
+Steam connection k_ESteamNetworkingConnectionState_Connected flags=12
+Steam status Steam 在线 · SDR 就绪 links=1
+Steam connection k_ESteamNetworkingConnectionState_Connected flags=12
+PASS
