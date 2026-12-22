@@ -55,6 +55,28 @@ OK LAN and wrong Steam account cannot claim a copied building ID
 OK only original recipient can resume
 OK Steam replay, no duplicate deliveries
 OK Steam timeout frees building
+OK UDP only discovers teleporters
+OK UDP rejects direct cross-type invitation
+OK UDP single passenger channel
+OK UDP paused destination keeps passenger at home
+OK UDP cancelled passenger releases receiver
+OK UDP passenger arrives before receipt
+OK UDP only discovers teleporters
+OK UDP rejects direct cross-type invitation
+OK UDP single passenger channel
+OK UDP reloaded passenger signed for once
+OK UDP reverse passenger transport
+OK Steam only discovers teleporters
+OK Steam rejects direct cross-type invitation
+OK Steam single passenger channel
+OK Steam paused destination keeps passenger at home
+OK Steam cancelled passenger releases receiver
+OK Steam passenger arrives before receipt
+OK Steam only discovers teleporters
+OK Steam rejects direct cross-type invitation
+OK Steam single passenger channel
+OK Steam reloaded passenger signed for once
+OK Steam reverse passenger transport
 OK real UDP discovery, two connectors on one device
 OK rejection clears both invitations
 OK requires acceptance
@@ -74,4 +96,4 @@ OK match outstanding discovery
 OK UDP service binding
 LAN candidate [local address]
 OK directed LAN broadcast and unicast reply
-75 checks passed
+97 checks passed

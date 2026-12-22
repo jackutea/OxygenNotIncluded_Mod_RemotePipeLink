@@ -49,6 +49,8 @@ namespace InterdimensionalLink
             try
             {
                 ++ticks;
+                var gateTest = Environment.GetEnvironmentVariable("ONI_LINK_TEST_GATE");
+                if (gateTest == "1" || gateTest == "steam") { TestTeleport(gateTest == "steam"); return; }
                 if (ticks == 10)
                 {
                     SpeedControlScreen.Instance.Pause(false);

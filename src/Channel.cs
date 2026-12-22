@@ -24,7 +24,7 @@ namespace InterdimensionalLink
         bool Deliver(int lane, string item, byte[] data);
     }
 
-    internal enum Op : byte { Search, Advertise, Invite, Accept, Reject, Bye, Pulse, Offer, Ready, Cargo, Receipt, Blocked }
+    internal enum Op : byte { Search, Advertise, Invite, Accept, Reject, Bye, Pulse, Offer, Ready, Cargo, Receipt, Blocked, Withdraw }
 
     internal sealed class Parcel
     {
@@ -203,6 +203,17 @@ namespace InterdimensionalLink
                 return;
             }
             if (seq < rx) return;
+            if (op == Op.Withdraw)
+            {
+                // A cancellation can overtake its offer on UDP. Keep the sequence
+                // number so a late offer cannot reserve the destination again.
+                if (seq == rx && (incoming?.Id != id || incoming.Data != null)) return;
+                rx = seq;
+                incoming = null;
+                reserved = powerOffered = false;
+                Receiving = L.Standby;
+                return;
+            }
             if (delivered[lane] == id && (op == Op.Offer || op == Op.Cargo))
             {
                 if (seq >= rx && now >= answer)
@@ -284,7 +295,11 @@ namespace InterdimensionalLink
             if (outgoing != null && outgoing.Data == null)
             {
                 // The pipe may have changed while waiting, or the sender may have paused.
-                if (ports.Peek(lane) != outgoing.Item) outgoing = null;
+                if (ports.Peek(lane) != outgoing.Item)
+                {
+                    send(Op.Withdraw, tx, outgoing.Id, null);
+                    outgoing = null;
+                }
                 if (now - grantTime > (lane == Lanes.Power ? PowerGrantSeconds : account == 0 ? .6 : 2.0)) granted = false;
             }
             if (outgoing == null)
@@ -313,6 +328,7 @@ namespace InterdimensionalLink
                 var data = ports.Take(lane, outgoing.Item);
                 if (data == null)
                 {
+                    send(Op.Withdraw, tx, outgoing.Id, null);
                     outgoing = null;
                     Sending = L.Changed;
                     return;

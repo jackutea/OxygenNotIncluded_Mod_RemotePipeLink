@@ -23,6 +23,20 @@ namespace InterdimensionalLink
         }
 
         public static string Name => Pick("Interdimensional Link", "异维连接器", "차원 연결기", "Межмировая связь", "次元コネクター");
+        public static string Teleporter => Pick("Interdimensional Teleporter", "异维传送装置", "차원 전송 장치", "Межмировой телепорт", "次元転送装置");
+        public static string TeleporterEffect => Pick("Pair two teleporters. Select a Duplicant to walk here and join the other colony. Equipment stays behind.", "与对方的异维传送装置配对。选中的复制人会走到这里，随后加入对方殖民地。装备留在原地。", "전송 장치를 연결하면 선택한 복제체가 여기로 걸어와 상대 기지로 이동합니다. 장비는 남습니다.", "Соедините два телепорта. Выбранный дубликант подойдёт сюда и перейдёт в другую колонию без снаряжения.", "装置を接続すると、選んだ複製人間がここに来て相手のコロニーに移籍します。装備は残ります。");
+        public static string GateHelp => Pick("Find a matching teleporter. Only pair with trusted players. Duplicants include save data.", "仅与同版异维传送装置配对。复制人含存档数据，请只连接可信玩家。", "같은 버전의 전송 장치만 연결됩니다. 저장 데이터가 포함되므로 신뢰하는 상대만 수락하세요.", "Нужен телепорт той же версии. Дубликанты содержат данные сохранения. Доверяйте только знакомым игрокам.", "同じバージョンの転送装置を探します。セーブデータを含むため、信頼できる相手とのみ接続してください。");
+        public static string SendDupe => Pick("Send Duplicant", "传送复制人", "복제체 전송", "Отправить дубликанта", "複製人間を転送");
+        public static string PrevDupe => Pick("Previous", "上一位", "이전", "Предыдущий", "前の人");
+        public static string NextDupe => Pick("Next", "下一位", "다음", "Следующий", "次の人");
+        public static string FoundGates => Pick("Available teleporters", "可用传送装置", "전송 장치", "Телепорты", "転送装置");
+        public static string NoGates => Pick("No compatible teleporters", "未找到同版空闲传送装置", "연결 가능한 전송 장치 없음", "Нет доступных телепортов", "転送装置が見つかりません");
+        public static string ConfirmDupe => Pick("Confirm transfer", "确认送往对方殖民地", "전송 확인", "Подтвердить отправку", "相手へ転送する");
+        public static string Walking => Pick("Going to teleporter", "正前往传送装置", "장치로 이동 중", "Идёт к телепорту", "装置に移動中");
+        public static string NoDupe => Pick("No available Duplicants", "本星球没有可传送的复制人", "전송 가능한 복제체 없음", "Нет доступных дубликантов", "転送できる複製人間がいません");
+        public static string Unreachable => Pick("Check route and teleporter", "请检查路径和传送装置状态", "경로와 장치를 확인하세요", "Проверьте путь и телепорт", "経路と装置を確認してください");
+        public static string LastDupe => Pick("Keep one Duplicant here", "殖民地至少保留一名复制人", "복제체 한 명은 남겨 두세요", "Оставьте одного дубликанта", "複製人間を1人残してください");
+        public static string PassengerFailed => Pick("Duplicant transfer failed", "复制人传送失败", "복제체 전송 실패", "Ошибка переноса дубликанта", "複製人間の転送失敗");
         public static string Description => Pick("Link two colonies over LAN or Steam.", "通过局域网或 Steam 连接两座殖民地。", "LAN 또는 Steam으로 두 기지를 연결합니다.", "Соединяет две колонии по локальной сети или Steam.", "LAN または Steam で2つのコロニーを接続します。");
         public static string Effect => Pick("Inputs on the left, outputs on the right. From top to bottom: power, gas, liquid and solids. End a line at a port to transfer. Lines that continue past it bypass the link.", "左进右出，从上到下为电力、气体、液体和固体。管线接到端口即可收发，穿过端口则直通。", "왼쪽은 입력, 오른쪽은 출력입니다. 위에서부터 전력, 기체, 액체, 고체입니다. 배관을 포트에서 끝내면 전송하고, 이어 놓으면 통과합니다.", "Входы слева, выходы справа. Сверху вниз идут энергия, газ, жидкость и грузы. Для передачи завершите линию на порте. Сквозные линии проходят мимо.", "左が入力、右が出力。上から電力、気体、液体、固体です。配管はポートで止めると転送し、伸ばすと通過します。");
         public static string Panel => Pick("Multiplayer", "联机", "멀티플레이", "Сетевая игра", "通信");

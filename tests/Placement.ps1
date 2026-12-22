@@ -1,13 +1,14 @@
 param([string]$Mod = (Join-Path (Split-Path -Parent $PSScriptRoot) 'package'))
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
-$asset = Join-Path $Mod 'anim\assets\interdimensional_link\interdimensional_link'
 
 function Read-KleiName([IO.BinaryReader]$Reader) {
     [Text.Encoding]::UTF8.GetString($Reader.ReadBytes($Reader.ReadInt32()))
 }
 
 # Resolve the actual symbol and frame that ONI plays for a building ghost.
+function Test-Placement([string]$Name, [int]$Width, [int]$Height) {
+$asset = Join-Path $Mod "anim\assets\$Name\$Name"
 $anim = [IO.BinaryReader]::new([IO.File]::OpenRead("${asset}_anim.bytes"))
 try {
     if ($anim.ReadUInt32() -ne 0x4d494e41 -or $anim.ReadInt32() -ne 5) { throw 'Expected ANIM v5' }
@@ -51,7 +52,7 @@ try {
             $bounds = 1..4 | ForEach-Object { $build.ReadSingle() }
             $rect = 1..4 | ForEach-Object { $build.ReadSingle() }
             if ($hash -eq $symbol -and $index -eq $frame) {
-                if ($bounds[2] -ne 600 -or $bounds[3] -ne 800) { throw 'Expected a 3 x 4 placement frame' }
+                if ($bounds[2] -ne $Width*200 -or $bounds[3] -ne $Height*200) { throw "Expected a $Width x $Height placement frame" }
                 $uv = $rect
                 $file = "${asset}_$sheet.png"
             }
@@ -77,5 +78,9 @@ try {
     }
     $coverage = $opacity / (255 * ($x1 - $x0) * ($y1 - $y0))
     if ($coverage -lt .05 -or $coverage -gt .55) { throw 'Expected transparent line art' }
-    "PASS  $Mod  place  3 x 4  white lines  coverage $($coverage.ToString('P1'))"
+    "PASS  $asset  place  $Width x $Height  white lines  coverage $($coverage.ToString('P1'))"
 } finally { $image.Dispose() }
+}
+
+Test-Placement interdimensional_link 3 4
+Test-Placement interdimensional_teleporter 2 3

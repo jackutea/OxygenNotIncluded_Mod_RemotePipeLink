@@ -31,6 +31,11 @@ namespace InterdimensionalLink
     {
         Connector target;
         Device displayedRequest;
+        Device passengerPartner;
+        MinionIdentity selected;
+        bool confirming;
+        GameObject departures, prevDupe, nextDupe, sendDupe;
+        TextMeshProUGUI passenger, arrival, sendCaption;
         TextMeshProUGUI local, status, detail, pages;
         readonly TextMeshProUGUI[] rows = new TextMeshProUGUI[3];
         readonly Device[] shown = new Device[3];
@@ -47,7 +52,7 @@ namespace InterdimensionalLink
         public override bool IsValidForTarget(GameObject go) => go && go.GetComponent<Connector>();
         public override string GetTitle() => L.Panel;
         public override int GetSideScreenSortOrder() => 50;
-        public override void ClearTarget() { target = null; }
+        public override void ClearTarget() { target = null; passengerPartner = null; }
         public override void SetTarget(GameObject go)
         {
             if (!local) Build();
@@ -217,6 +222,62 @@ namespace InterdimensionalLink
             stop = ButtonAt(transform, L.Stop, 10, 292, 10, () => { target.Link.Disconnect(); Refresh(); });
             info = Text(transform, "Channels", 107, 140, 14);
             info.textWrappingMode = TextWrappingModes.Normal;
+            departures = Box(transform, "Departures", 0, 107, 0, 174);
+            var panel = departures.transform;
+            arrival = Text(panel, "Arrival", 0, 24, 13);
+            passenger = Text(panel, "Passenger", 28, 36, 16);
+            passenger.alignment = TextAlignmentOptions.Center;
+            prevDupe = ButtonAt(panel, L.PrevDupe, 10, 71, 3, () => Choose(-1));
+            nextDupe = ButtonAt(panel, L.NextDupe, 3, 71, 10, () => Choose(1));
+            ((RectTransform)prevDupe.transform).anchorMax = new Vector2(.5f, 1);
+            ((RectTransform)nextDupe.transform).anchorMin = new Vector2(.5f, 1);
+            sendDupe = ButtonAt(panel, L.SendDupe, 10, 115, 10, SendPassenger, true);
+            sendCaption = sendDupe.GetComponentInChildren<TextMeshProUGUI>();
+        }
+
+        void Choose(int step)
+        {
+            var list = Components.LiveMinionIdentities.Items;
+            int i = list.IndexOf(selected);
+            selected = null;
+            confirming = false;
+            for (int n = 0; n < list.Count; n++)
+            {
+                i = (i + step + list.Count) % list.Count;
+                if (target.Passengers.Eligible(list[i])) { selected = list[i]; break; }
+            }
+            RefreshPassengers();
+        }
+
+        void SendPassenger()
+        {
+            var port = target.Passengers;
+            if (port == null || passengerPartner == null || passengerPartner != target.Link.Partner) return;
+            if (port.Passenger) port.Cancel();
+            else if (confirming)
+            {
+                confirming = false;
+                port.Send(selected, passengerPartner);
+            }
+            else confirming = true;
+            Refresh();
+        }
+
+        void RefreshPassengers()
+        {
+            var port = target.Passengers;
+            var link = target.Link;
+            var channel = link.Pipes[0];
+            bool busy = link.Book.Busy;
+            bool choosing = !busy && !port.Passenger;
+            arrival.text = port.LastArrival == null ? channel.Receiving : L.Received + "   " + port.LastArrival;
+            passenger.text = busy ? channel.Sending : port.Passenger ?
+                port.Passenger.GetProperName() + "   " + (port.AtGate ? channel.Sending : L.Walking) :
+                selected ? selected.GetProperName() : L.NoDupe;
+            prevDupe.SetActive(choosing);
+            nextDupe.SetActive(choosing);
+            sendDupe.SetActive(!busy && (port.Passenger || selected));
+            sendCaption.text = port.Passenger ? L.Cancel : confirming ? L.ConfirmDupe : L.SendDupe;
         }
 
         TextMeshProUGUI info;
@@ -233,18 +294,33 @@ namespace InterdimensionalLink
             bool steam = link.OnSteam;
             local.raycastTarget = !steam;
             local.text = "#" + link.Short + "   " + (steam ? link.SteamStatus : link.Address);
-            status.text = link.Error ?? (link.Partner != null ? target.Ports.Problem : null) ?? link.Notice;
+            status.text = link.Error ?? (link.Partner != null ? target.Ports?.Problem ?? target.Passengers?.Problem : null) ?? link.Notice;
             browse.SetActive(other == null);
             displayedRequest = link.Incoming;
             accept.SetActive(displayedRequest != null);
             stop.SetActive(other != null);
-            info.gameObject.SetActive(other != null);
+            bool gate = target.Passengers != null;
+            bool showPassengers = gate && link.Partner != null;
+            info.gameObject.SetActive(other != null && !showPassengers);
+            departures.SetActive(showPassengers);
+            if (!showPassengers) passengerPartner = null;
             if (other != null)
             {
                 detail.text = (steam ? "Steam" : L.Lan) + " #" + other.Short + "  " + other.Label + "\n" +
                     (steam && link.Partner == null ? "Steam ID  " + other.Account : link.Route(other));
                 stop.GetComponentInChildren<TextMeshProUGUI>().text = link.Incoming != null ? L.Reject : link.Partner != null ? L.Stop : L.Cancel;
-                info.text = link.Incoming != null ? L.Trust : L.Wait;
+                if (showPassengers)
+                {
+                    if (passengerPartner != link.Partner || !target.Passengers.Eligible(selected))
+                    {
+                        passengerPartner = link.Partner;
+                        selected = null;
+                        Choose(1);
+                    }
+                    else RefreshPassengers();
+                    return;
+                }
+                info.text = gate ? L.GateHelp : link.Incoming != null ? L.Trust : L.Wait;
                 if (link.Partner == null)
                     info.text += "\n\n" + string.Format(L.Remaining, Math.Max(0, (int)Math.Ceiling(other.Until - Connector.Now)));
                 if (link.Pipes != null)
@@ -266,6 +342,7 @@ namespace InterdimensionalLink
             if (link.Book.Busy)
                 detail.text = L.Resume + "\n" + (link.Book.OwnerAccount == 0 ? L.Lan : "Steam") +
                     " #" + link.Book.Owner.ToString("N").Substring(0, 6);
+            else if (gate && friend == null) detail.text = L.Teleporter;
             else if (!steam) detail.text = L.LanHelp;
             else if (friend != null) detail.text = friend.Label + "\n" + link.Route(friend);
             else detail.text = L.SteamHelp;

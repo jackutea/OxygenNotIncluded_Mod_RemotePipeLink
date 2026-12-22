@@ -335,6 +335,79 @@ namespace InterdimensionalLink
             }
         }
 
+        static void TeleporterCases(bool steam)
+        {
+            var first = new TestSteam(101);
+            var second = new TestSteam(202);
+            first.Other = second;
+            second.Other = first;
+            using (var a = new Hub(1,48533,first))
+            using (var b = new Hub(1,48534,second))
+            {
+                var input = new Port();
+                var output = new Port();
+                var src = new Peer(a,Guid.NewGuid(),"A",input,new Journal(),DeviceKind.Teleporter);
+                var dst = new Peer(b,Guid.NewGuid(),"B",output,new Journal(),DeviceKind.Teleporter);
+                var link = new Peer(b,Guid.NewGuid(),"B",new Port(),new Journal());
+                string mode = steam ? "Steam" : "UDP";
+                double t = 1;
+                System.Action<int, bool> run = (steps, receiving) =>
+                {
+                    for (int i = 0; i < steps; i++)
+                    {
+                        t += .05;
+                        a.Pump(t);
+                        b.Pump(t);
+                        src.Pipes?[0].Simulate(t,true);
+                        if (receiving) dst.Pipes?[0].Simulate(t,true);
+                        if (!steam) Thread.Sleep(2);
+                    }
+                };
+                System.Action pair = () =>
+                {
+                    if (steam) { src.Friends(); src.FindFriend(src.Found[0],t); }
+                    else src.Search(t,Lan.Parse("127.0.0.1:48534"));
+                    run(8,false);
+                    Assert(src.Found.Count == 1 && src.Found[0].Id == dst.Id, mode+" only discovers teleporters");
+                    var wrong = new Device { Id=link.Id, Address=src.Found[0].Address, Account=src.Found[0].Account };
+                    a.Send(src,wrong,Op.Invite,Guid.NewGuid());
+                    src.Connect(src.Found[0],t);
+                    run(5,false);
+                    Assert(link.Incoming == null && dst.Incoming != null,mode+" rejects direct cross-type invitation");
+                    dst.Accept(t);
+                    run(6,false);
+                    Assert(src.Pipes.Length == 1 && dst.Pipes.Length == 1,mode+" single passenger channel");
+                };
+                pair();
+                input.Input[0] = new byte[6800];
+                input.Input[0][6799] = 7;
+                run(10,false);
+                Assert(input.Input[0] != null && !src.Book.Busy,mode+" paused destination keeps passenger at home");
+                input.Input[0] = null;
+                run(8,true);
+                Assert(dst.Pipes[0].Receiving == L.Standby && output.Received[0].Count == 0,mode+" cancelled passenger releases receiver");
+                input.Input[0] = new byte[6800];
+                input.Input[0][6799] = 7;
+                second.LoseReceipt = true;
+                for (int i=0; i<40 && output.Received[0].Count==0; i++) run(1,true);
+                Assert(output.Received[0].Count==1 && output.Received[0][0][6799]==7 && src.Book.Busy,mode+" passenger arrives before receipt");
+                var saved = Journal.Restore(src.Book.Save());
+                var receipts = Journal.Restore(dst.Book.Save());
+                a.Remove(src);
+                b.Remove(dst);
+                src = new Peer(a,src.Id,"A",input,saved,DeviceKind.Teleporter);
+                dst = new Peer(b,dst.Id,"B",output,receipts,DeviceKind.Teleporter);
+                second.LoseReceipt = false;
+                run(6,false);
+                pair();
+                run(20,true);
+                Assert(!src.Book.Busy && output.Received[0].Count == 1,mode+" reloaded passenger signed for once");
+                output.Input[0] = new byte[] { 5 };
+                run(20,true);
+                Assert(input.Received[0].Count==1 && !dst.Book.Busy,mode+" reverse passenger transport");
+            }
+        }
+
         static void LegacySave(byte version)
         {
             Guid owner=Guid.NewGuid(), item=Guid.NewGuid();
@@ -382,6 +455,8 @@ namespace InterdimensionalLink
             L.SetLanguage("unknown");
             Assert(L.Power == "Power", "English fallback");
             SteamCases();
+            TeleporterCases(false);
+            TeleporterCases(true);
             using (var host = new Hub(1, 48533))
             using (var guest = new Hub(1, 48534))
             {

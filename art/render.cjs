@@ -1,13 +1,11 @@
 // node render.cjs requires @resvg/resvg-js 2.6.2
 const fs = require('fs'), path = require('path')
 const {Resvg} = require('@resvg/resvg-js')
-const dir = path.resolve(__dirname,'../package/anim/assets/interdimensional_link')
-const name = 'interdimensional_link'
 const ink='#17161d', paper='#ffedc4'
 const seq=(n,f)=>Array.from({length:n},(_,i)=>f(i)).join('')
 const G=(t,s)=>'<g transform="'+t+'">'+s+'</g>'
 const rot=(a,s)=>G('rotate('+a+')',s)
-function machine(frame,placement=false){
+function machine(frame,placement=false,teleporter=false){
  // In the placement mask solid surfaces hide the linework behind them.
  // Only structural strokes remain visible. ONI supplies the placement tint.
  function paint(c,s,w){
@@ -29,6 +27,42 @@ function machine(frame,placement=false){
    '<path d="'+d+'" fill="none" stroke="black" stroke-width="'+wide+'"/>'
   return P(d,'none',ink,wide+4)+P(d,'none','#353440',wide)+G('translate(-1 -2)',P(d,'none','#737179',wide*.59))+G('translate(-1 -5)',P(d,'none','#aaa7a1',1.3))
  }
+  if (teleporter) {
+   const active=frame>=0, cyan=active?'#8dfde3':'#657383'
+   const arch='M29 260V105A71 71 0 0 1 171 105V260Z'
+   function post(right) {
+    return G(right?'translate(200 0) scale(-1 1)':'',
+     pipe('M41 74H28Q14 74 14 92V232',12)+
+     R(6,120,26,96,9,'#384458',ink,3)+R(10,126,18,82,5,'#dd8d43')+
+     seq(5,i=>R(8,131+i*16,22,8,3,'#613f3a',ink,1.4)+P('M11 '+(133+i*16)+'h15','none','#f8c56a',2))+
+     P('M18 255V103Q18 22 100 20V49Q48 51 48 107V255Z','#397188',ink,3)+
+     P('M23 163V100Q24 39 84 27','none','#8ebfc2',3)+
+     R(21,114,24,101,9,'#283348')+R(27,121,12,86,5,cyan)+
+     P('M31 125v69','none',active?paper:'#a4a8aa',2)+
+     seq(3,i=>R(20,137+i*24,26,6,2,'#4f8194',ink,1.5))+
+     R(11,218,42,45,6,'#30465b',ink,3)+R(16,222,32,36,4,'#528496')+
+     bolt(24,231)+bolt(39,250)+bolt(34,100)+bolt(52,54))
+   }
+   return P(arch,'#293044',ink,3)+post(false)+post(true)+
+    P('M41 257V105A59 59 0 0 1 159 105V257Z','#c78145',ink,3)+
+    P('M46 254V105A54 54 0 0 1 154 105V254Z','#ffd577',ink,1.6)+
+    P('M53 251V105A47 47 0 0 1 147 105V251Z','#26364c')+
+    P('M58 248V105A42 42 0 0 1 142 105V248Z',active?'url(#iris)':'url(#sleep)',cyan,3)+
+    (active?seq(14,i=>{
+     const x=65+i*23%70, y=116+(i*29+128-frame*16)%128
+     return P('M'+x+' '+y+'v-'+(4+i%4*3),'none',i%3?'#a3faf2':paper,1.6)
+    })+P('M61 238L76 95L83 240ZM91 242L119 72L112 241ZM123 238L137 114V235Z','#89faff44','none'):'')+
+    G('translate(100 140)',C(0,-13,12,cyan,ink,2.6)+
+     P('M-18 23V8Q-18 2 -11 2H11Q18 2 18 8V23H11V48H2L0 24L-2 48H-11V23Z',cyan,ink,2.6)+
+     P('M-11 23V13M11 23V13','none',ink,2))+
+    R(65,11,70,40,12,'#294656',ink,3)+R(70,15,60,29,9,'#5991a3')+
+    R(76,20,48,19,6,'#242936')+seq(3,i=>P('M'+(85+i*13)+' 24l6 6l-6 5','none',active?'#79ffd4':'#e28b4d',3))+
+    P('M15 251H185L196 286H4Z','#253044',ink,3)+
+    R(21,251,158,16,5,'#70919c')+R(43,251,114,9,3,cyan)+
+    R(10,267,180,19,4,'#efa64c',ink,3)+seq(8,i=>P('M'+(29+i*21)+' 269l-10 15h10l10 -15Z',ink,'none'))+
+    R(5,283,190,14,4,'#343241',ink,3)+P('M12 287H188','none','#847f83',2)+bolt(21,290)+bolt(179,290)
+  }
+
  // Top to bottom, matching the building cells and the four panel lamps.
  const ports=[
   {light:'#ffe15a',socket:
@@ -122,15 +156,20 @@ function raster(body,w,h,out){
  const svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'" height="'+h+'" stroke-linejoin="round" stroke-linecap="round">'+defs+body+'</svg>'
  fs.writeFileSync(out,new Resvg(svg).render().asPng())
 }
+function render(name, width, height, sheetHeight, teleporter=false) {
+const dir=path.resolve(__dirname,'../package/anim/assets',name)
+fs.mkdirSync(dir,{recursive:true})
+const prefix=teleporter?'teleporter-':''
+const draw=(frame,placement)=>machine(frame,placement,teleporter)
 const frames=[-1,0,1,2,3,4,5,6,7]
-const x=i=>6+i%3*330,y=i=>6+Math.floor(i/3)*440
+const x=i=>6+i%3*(width+30),y=i=>6+Math.floor(i/3)*(height+40)
 const placeIndex=frames.length
-const place='<defs><mask id="place-lines" maskUnits="userSpaceOnUse" x="0" y="0" width="300" height="400">'+
- machine(-1,true)+'</mask></defs><rect width="300" height="400" fill="white" mask="url(#place-lines)"/>'
-const tiles=frames.map(frame=>machine(frame)).concat(place)
-raster(tiles.map((tile,i)=>G('translate('+x(i)+' '+y(i)+')',tile)).join(''),1024,2048,path.join(dir,name+'_0.png'))
-raster(G('scale(2)',machine(1)),600,800,path.join(__dirname,'preview.png'))
-raster('<rect width="300" height="400" fill="#454860"/>'+place,300,400,path.join(__dirname,'placement.png'))
+const place='<defs><mask id="place-lines" maskUnits="userSpaceOnUse" x="0" y="0" width="'+width+'" height="'+height+'">'+
+ draw(-1,true)+'</mask></defs><rect width="'+width+'" height="'+height+'" fill="white" mask="url(#place-lines)"/>'
+const tiles=frames.map(frame=>draw(frame)).concat(place)
+raster(tiles.map((tile,i)=>G('translate('+x(i)+' '+y(i)+')',tile)).join(''),1024,sheetHeight,path.join(dir,name+'_0.png'))
+raster(G('scale(2)',draw(1)),width*2,height*2,path.join(__dirname,prefix+'preview.png'))
+raster('<rect width="'+width+'" height="'+height+'" fill="#454860"/>'+place,width,height,path.join(__dirname,prefix+'placement.png'))
 // Klei BILD v10 and ANIM v5. Each world cell spans 200 animation units.
 function hash(s){let h=0;for (let c of s.toLowerCase())h=(Math.imul(h,65599)+c.charCodeAt())|0;return h}
 let out=[]
@@ -147,7 +186,7 @@ for(let [key,ids] of Object.entries(symbols)){
  ids.forEach((id,i)=>{
   int(i,1,0)
   const k=key==='ui'?.5:2
-  float(0,0,300*k,400*k,x(id)/1024,y(id)/2048,(x(id)+300)/1024,(y(id)+400)/2048)
+  float(0,0,width*k,height*k,x(id)/1024,y(id)/sheetHeight,(x(id)+width)/1024,(y(id)+height)/sheetHeight)
  })
 }
 table(Object.keys(symbols));save('_build')
@@ -157,8 +196,12 @@ for(let [key,ids] of Object.entries(clips)){
  str(key);int(hash(name));float(10);int(ids.length)
  const sym=key==='ui'||key==='place'?key:'device',k=key==='ui'?.5:2
  for(let id of ids){
-  float(0,-200*k,300*k,400*k);int(1,hash(sym),id,hash(sym),0)
-  float(1,1,1,1,1,0,0,1,0,-200*k,0)
+  float(0,-height*k/2,width*k,height*k);int(1,hash(sym),id,hash(sym),0)
+  float(1,1,1,1,1,0,0,1,0,-height*k/2,0)
  }
 }
 int(1);table([...new Set([name,...Object.keys(symbols),...Object.keys(clips)])]);save('_anim')
+
+}
+render('interdimensional_link',300,400,2048)
+render('interdimensional_teleporter',200,300,2048,true)

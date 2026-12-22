@@ -5,7 +5,7 @@ using KSerialization;
 using TUNING;
 using UnityEngine;
 
-[assembly: System.Reflection.AssemblyVersion("0.2.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.3.0.0")]
 
 namespace InterdimensionalLink
 {
@@ -25,12 +25,18 @@ namespace InterdimensionalLink
         {
             string code = Localization.GetLocale()?.Code;
             L.SetLanguage(string.IsNullOrEmpty(code) ? Localization.GetCurrentLanguageCode() : code);
-            const string k = "STRINGS.BUILDINGS.PREFABS.INTERDIMENSIONALLINK.";
-            Strings.Add(k + "NAME", L.Name);
-            Strings.Add(k + "DESC", L.Description);
-            Strings.Add(k + "EFFECT", L.Effect);
-            BUILDINGS.PLANSUBCATEGORYSORTING[LinkConfig.ID] = "storage";
-            ModUtil.AddBuildingToPlanScreen("Base", LinkConfig.ID, "storage", "GasReservoir");
+            Register(LinkConfig.ID, L.Name, L.Description, L.Effect, "GasReservoir");
+            Register(TeleporterConfig.ID, L.Teleporter, L.Description, L.TeleporterEffect, LinkConfig.ID);
+        }
+
+        static void Register(string id, string name, string desc, string effect, string after)
+        {
+            string k = "STRINGS.BUILDINGS.PREFABS." + id.ToUpperInvariant() + ".";
+            Strings.Add(k + "NAME", name);
+            Strings.Add(k + "DESC", desc);
+            Strings.Add(k + "EFFECT", effect);
+            BUILDINGS.PLANSUBCATEGORYSORTING[id] = "storage";
+            ModUtil.AddBuildingToPlanScreen("Base", id, "storage", after);
         }
     }
 
@@ -98,6 +104,7 @@ namespace InterdimensionalLink
         static int pumped = -1;
         internal Peer Link { get; private set; }
         internal PortAdapter Ports { get; private set; }
+        internal PassengerPort Passengers { get; private set; }
         Operational operational;
         Deconstructable dismantle;
         KBatchedAnimController anim;
@@ -120,8 +127,11 @@ namespace InterdimensionalLink
             dismantle = GetComponent<Deconstructable>();
             anim = GetComponent<KBatchedAnimController>();
             notifier = GetComponent<Notifier>();
-            Ports = new PortAdapter(gameObject);
-            Link = new Peer(hub, Guid.Parse(identity), Environment.MachineName, Ports, Journal.Restore(journal));
+            bool teleport = gameObject.PrefabID() == TeleporterConfig.ID;
+            if (teleport) Passengers = new PassengerPort(this);
+            else Ports = new PortAdapter(gameObject);
+            Link = new Peer(hub, Guid.Parse(identity), Environment.MachineName,
+                (IPorts)Passengers ?? Ports, Journal.Restore(journal), teleport ? DeviceKind.Teleporter : DeviceKind.Link);
             LockCargo();
         }
 
@@ -134,6 +144,7 @@ namespace InterdimensionalLink
         protected override void OnCleanUp()
         {
             ShowRequest(null);
+            Passengers?.Cancel();
             if (Link != null && hub != null)
             {
                 hub.Remove(Link);
@@ -174,6 +185,7 @@ namespace InterdimensionalLink
             if (Link == null || hub == null) return;
             double now = Now;
             if (pumped != Time.frameCount) { pumped = Time.frameCount; hub.Pump(now); }
+            Passengers?.CheckSession();
             LockCargo();
             ShowRequest(Link.Incoming);
             string next = Link.Partner == null ? "idle" : "connected";

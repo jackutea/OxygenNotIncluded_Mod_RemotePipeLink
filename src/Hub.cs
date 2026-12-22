@@ -6,6 +6,8 @@ using System.Text;
 
 namespace InterdimensionalLink
 {
+    internal enum DeviceKind : byte { Link, Teleporter }
+
     // An account comes exclusively from Steam's authenticated connection, never the payload.
     internal sealed class Device
     {
@@ -32,8 +34,8 @@ namespace InterdimensionalLink
 
     internal sealed class Hub : IDisposable
     {
-        const uint Magic = 0x0249444c; // Four lanes. Older peers cannot resume a power parcel.
-        const int Header = 78;
+        const uint Magic = 0x0349444c;
+        const int Header = 79;
         internal const int MaxMessage = Header + 5 + Channel.Limit;
         readonly int compatibility;
         readonly Dictionary<Guid, Peer> peers = new Dictionary<Guid, Peer>();
@@ -63,6 +65,7 @@ namespace InterdimensionalLink
                 w.Write(Magic);
                 w.Write(compatibility);
                 w.Write((byte)op);
+                w.Write((byte)from.Kind);
                 w.Write(from.Id.ToByteArray());
                 w.Write(to.Id.ToByteArray());
                 w.Write(token.ToByteArray());
@@ -98,18 +101,19 @@ namespace InterdimensionalLink
             using (var r = new BinaryReader(new MemoryStream(data, 8, size - 8, false)))
             {
                 var op = (Op)r.ReadByte();
+                var kind = (DeviceKind)r.ReadByte();
                 var from = new Device { Id = new Guid(r.ReadBytes(16)), Address = address, Account = account };
                 Guid to = new Guid(r.ReadBytes(16)), token = new Guid(r.ReadBytes(16));
                 int lane = r.ReadByte(), seq = r.ReadInt32();
                 Guid id = new Guid(r.ReadBytes(16));
-                if (from.Id == Guid.Empty || token == Guid.Empty || peers.ContainsKey(from.Id) || lane >= Lanes.Count || op > Op.Blocked) return;
+                if (from.Id == Guid.Empty || token == Guid.Empty || peers.ContainsKey(from.Id) || lane >= Lanes.Count || op > Op.Withdraw) return;
                 if (op != Op.Cargo && size > Header + 200) return;
                 if (op == Op.Search && to == Guid.Empty)
                 {
                     foreach (var local in peers.Values)
-                        local.Handle(from, op, token, lane, seq, id, Array.Empty<byte>(), now);
+                        if (local.Kind == kind) local.Handle(from, op, token, lane, seq, id, Array.Empty<byte>(), now);
                 }
-                else if (peers.TryGetValue(to, out var target))
+                else if (peers.TryGetValue(to, out var target) && target.Kind == kind && lane < target.ChannelCount)
                 {
                     // Drop unsolicited payloads before allocating a copy of the message body.
                     if (op >= Op.Offer && !target.InSession(from, token)) return;
@@ -124,6 +128,8 @@ namespace InterdimensionalLink
         readonly Hub hub;
         readonly IPorts ports;
         readonly byte[] label;
+        public readonly DeviceKind Kind;
+        internal int ChannelCount => Kind == DeviceKind.Teleporter ? 1 : Lanes.Count;
         public readonly Guid Id;
         public string Short => Id.ToString("N").Substring(0, 6);
         public readonly Journal Book;
@@ -145,9 +151,10 @@ namespace InterdimensionalLink
         double lastSeen, pulse, nextInvite, nextSearch, stopSearch, nextAdvert;
         bool Idle => Partner == null && Dialing == null && Incoming == null;
 
-        public Peer(Hub hub, Guid id, string name, IPorts io, Journal saved)
+        public Peer(Hub hub, Guid id, string name, IPorts io, Journal saved, DeviceKind kind = DeviceKind.Link)
         {
             this.hub = hub;
+            Kind = kind;
             Id = id;
             label = Encoding.UTF8.GetBytes(name.Substring(0, Math.Min(name.Length, 22)));
             ports = io;
@@ -234,7 +241,7 @@ namespace InterdimensionalLink
             search = Guid.Empty;
             session = token;
             lastSeen = pulse = now;
-            Pipes = new Channel[Lanes.Count];
+            Pipes = new Channel[ChannelCount];
             for (int i = 0; i < Pipes.Length; i++)
             {
                 int lane = i;
@@ -283,7 +290,7 @@ namespace InterdimensionalLink
                     from.Label = Name(from, body);
                     Found.Add(from);
                 }
-                Notice = L.Found + " (" + Found.Count + ")";
+                Notice = (Kind == DeviceKind.Teleporter ? L.FoundGates : L.Found) + " (" + Found.Count + ")";
                 if (OnSteam) stopSearch = Math.Min(stopSearch, now + 2);
             }
             if (op == Op.Invite)
@@ -332,7 +339,7 @@ namespace InterdimensionalLink
                 if (now >= stopSearch)
                 {
                     search = Guid.Empty;
-                    if (Found.Count == 0) Notice = L.NotFound;
+                    if (Found.Count == 0) Notice = Kind == DeviceKind.Teleporter ? L.NoGates : L.NotFound;
                 }
                 else { nextSearch = now + 1; hub.Send(this, destination, Op.Search, search); }
             }

@@ -6,7 +6,7 @@ OK placement
 OK GasConduit can be placed across all 12 cells
 OK LiquidConduit can be placed across all 12 cells
 OK SolidConduit can be placed across all 12 cells
-OK spawn / UDP 
+OK spawn / UDP
 OK top power ports, no idle draw, materials active
 OK selection side screen
 OK Gas bypass frees both ports
@@ -84,4 +84,34 @@ Steam status Steam 在线  SDR 就绪 links=1
 Steam connection k_ESteamNetworkingConnectionState_Connected flags=12
 Steam status Steam 在线  SDR 就绪 links=1
 Steam connection k_ESteamNetworkingConnectionState_Connected flags=12
+PASS
+
+OK 2x3 / 1 kg refined metal / 异维传送装置
+OK two reachable teleporter placements
+OK independent passenger ports
+OK UDP teleporter pairing
+OK first click only confirms
+OK departure ordered
+OK cancel before departure
+OK confirmed same Duplicant
+OK departed, saved while waiting, bytes=2411
+OK arrived once at destination with name, personality and fresh ID
+OK levels, experience, local ownership and schedule
+OK traits and stress retained
+OK simulation after arrival
+PASS
+
+OK 2x3 / 1 kg refined metal / 异维传送装置
+OK two reachable teleporter placements
+OK independent passenger ports
+OK Steam teleporter pairing
+OK first click only confirms
+OK departure ordered
+OK cancel before departure
+OK confirmed same Duplicant
+OK departed, saved while waiting, bytes=2411
+OK arrived once at destination with name, personality and fresh ID
+OK levels, experience, local ownership and schedule
+OK traits and stress retained
+OK simulation after arrival
 PASS
